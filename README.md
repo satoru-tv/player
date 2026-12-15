@@ -70,4 +70,4 @@ Tests verify direct-file engine loading, HLS quality/audio/subtitle discovery wi
 3. Deploy. No API keys or environment variables are needed for public sample streams.
 4. GitHub pushes will trigger deployments after the integration is configured. Enable deployment protection if this test app should be private: a private GitHub repository alone does not make the deployed website private.
 
-The demo references third-party public samples from Google, Shaka, and Mux. Availability and CORS policies can change. Never paste private service API keys into the URL field or client code. Signed video URLs are visible to the browser by design.
+The demo references third-party public samples from W3C, Shaka, and Mux. Availability and CORS policies can change. Never paste private service API keys into the URL field or client code. Signed video URLs are visible to the browser by design.

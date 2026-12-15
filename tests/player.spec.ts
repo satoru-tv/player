@@ -5,7 +5,7 @@ test('direct sources keep extra controls hidden and do not load HLS', async ({ p
   page.on('request', r => requests.push(r.url()));
   await page.goto('/');
   await page.getByRole('button', { name: /The simple one/ }).click();
-  await expect(page.locator('video')).toHaveAttribute('src', /BigBuckBunny.mp4/);
+  await expect(page.locator('video')).toHaveAttribute('src', /trailer.mp4/);
   await expect(page.getByLabel('Audio track', { exact: true })).toBeHidden();
   await expect(page.getByLabel('Quality', { exact: true })).toBeHidden();
   await expect(page.getByLabel('Subtitles', { exact: true })).toBeHidden();

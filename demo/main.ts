@@ -2,7 +2,7 @@ import { SatoruPlayer, type Source } from '../src/player';
 import './style.css';
 
 const samples: Record<string, Source> = {
-  mp4: { src: 'https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4', title: 'Big Buck Bunny', type: 'mp4' },
+  mp4: { src: 'https://media.w3.org/2010/05/sintel/trailer.mp4', title: 'Sintel · Trailer', type: 'mp4' },
   hls: { src: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8', title: 'Big Buck Bunny · Adaptive stream', type: 'hls' },
   audio: { src: 'https://storage.googleapis.com/shaka-demo-assets/angel-one-hls/hls.m3u8', title: 'Angel One · Multi-language stream', type: 'hls' }
 };
