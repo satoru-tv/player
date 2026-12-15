@@ -1,14 +1,21 @@
 import './player.css';
 import type Hls from 'hls.js';
+import type { MoviElement } from 'movi-player/element';
+import { parseConfig, type PlayerConfig } from './config';
+import { parseThumbnailVtt, normalizeSubtitleVtt } from './vtt';
+export { parseConfig } from './config';
+export type { PlayerConfig } from './config';
 
 export interface Subtitle { src: string; label: string; language: string; default?: boolean }
-export interface Thumbnail { time: number; src: string }
-export interface Source { src: string; type?: 'hls' | 'mp4'; title?: string; metadata?: string[]; poster?: string; titleLogo?: string; thumbnails?: Thumbnail[]; subtitles?: Subtitle[] }
-export interface PlayerOptions { source?: Source; tv?: boolean; onPreviousEpisode?: () => void; onNextEpisode?: () => void; servers?: { label: string; source: Source }[]; onFavorite?: (favorite: boolean) => void; autoplay?: boolean; onBack?: () => void; onError?: (message: string) => void }
+export interface Thumbnail { time: number; end?: number; src: string; xywh?: [number, number, number, number] }
+export interface Source { src: string; type?: 'auto' | 'hls' | 'mp4' | 'mkv'; title?: string; metadata?: string[]; poster?: string; titleLogo?: string; thumbnails?: Thumbnail[]; thumbnailVtt?: string; subtitles?: Subtitle[] }
+export interface PlayerOptions { source?: Source; wasmUrl?: string; onTracks?: (tracks: { audio: number; subtitles: number }) => void; tv?: boolean; onPreviousEpisode?: () => void; onNextEpisode?: () => void; servers?: { label: string; source: Source }[]; onFavorite?: (favorite: boolean) => void; autoplay?: boolean; onBack?: () => void; onError?: (message: string) => void }
 interface NativeAudioTrack { id: string; label: string; language: string; enabled: boolean }
 interface NativeAudioTracks extends EventTarget { length: number; [index: number]: NativeAudioTrack }
 
 const time = (seconds: number) => !Number.isFinite(seconds) ? 'LIVE' : seconds >= 3600 ? `${Math.floor(seconds / 3600)}:${Math.floor(seconds / 60 % 60).toString().padStart(2, '0')}:${Math.floor(seconds % 60).toString().padStart(2, '0')}` : `${Math.floor(seconds / 60)}:${Math.floor(seconds % 60).toString().padStart(2, '0')}`;
+
+const languageName = (value?: string) => { if (!value) return ''; try { return new Intl.DisplayNames(['es'], { type: 'language' }).of(({ spa: 'es', eng: 'en', fra: 'fr', deu: 'de', por: 'pt', jpn: 'ja' } as Record<string, string>)[value] || value) || value; } catch { return value; } };
 
 const icon = (name: string) => {
   const paths: Record<string, string> = {
@@ -32,11 +39,16 @@ const icon = (name: string) => {
 
 /** Framework-independent player. Call destroy() before removing its host. */
 export class SatoruPlayer {
-  readonly video: HTMLVideoElement;
+  private media!: HTMLVideoElement | MoviElement;
+  get video() { return this.media; }
+  private mediaAbort = new AbortController();
+  private config?: PlayerConfig;
+  private episodeIndex = 0;
   private root: HTMLDivElement;
   private hls?: Hls;
   private options: PlayerOptions;
   private thumbnails: Thumbnail[] = [];
+  private subtitleUrls: string[] = [];
   private abort = new AbortController();
   private generation = 0;
   private destroyed = false;
@@ -71,17 +83,18 @@ export class SatoruPlayer {
 
       </div>
       <div class="sp-episode-row">
-        <button class="sp-previous sp-pill" aria-label="Previous episode" ${options.onPreviousEpisode ? '' : 'hidden'}>${icon('previous')}<span>Previous episode</span></button>
-        <button class="sp-next sp-pill" aria-label="Next episode" ${options.onNextEpisode ? '' : 'hidden'}><span>Next episode</span>${icon('next')}</button>
+        <button class="sp-previous sp-pill" aria-label="Previous episode" ${options.onPreviousEpisode ? '' : 'hidden'}>${icon('previous')}<span>Episodio anterior</span></button>
+        <button class="sp-next sp-pill" aria-label="Next episode" ${options.onNextEpisode ? '' : 'hidden'}><span>Siguiente episodio</span>${icon('next')}</button>
       </div>
-      <div class="sp-language-panel" hidden><strong>Language &amp; subtitles</strong>
-        <label class="sp-audio-wrap" hidden>Audio<select class="sp-audio" aria-label="Audio track"></select></label>
-        <label class="sp-subtitle-wrap" hidden>Subtitles<select class="sp-subtitles" aria-label="Subtitles"></select></label>
+      <div class="sp-language-panel" hidden><strong>Idioma y subtítulos</strong>
+        <div class="sp-audio-wrap" hidden>Audio<select class="sp-audio" aria-label="Audio track" hidden></select><div class="sp-audio-list sp-options"></div></div>
+        <div class="sp-subtitle-wrap" hidden>Subtítulos<select class="sp-subtitles" aria-label="Subtitles" hidden></select><div class="sp-subtitles-list sp-options"></div></div>
       </div>
-      <div class="sp-server-panel" hidden><strong>Servers</strong><p>Choose a video source</p><div class="sp-server-list"></div></div>
+      <div class="sp-server-panel" hidden><strong>Servidores</strong><p>Selecciona una fuente</p><div class="sp-server-list"></div></div>
+      <div class="sp-quality-panel" hidden><strong>Calidad</strong><select class="sp-quality" aria-label="Quality selection" hidden></select><div class="sp-quality-list sp-options"></div></div>
       <div class="sp-settings-panel" hidden>
-        <span class="sp-panel-title">Playback settings</span>
-        <label>Speed <select class="sp-speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+        <span class="sp-panel-title">Ajustes de reproducción</span>
+        <label>Velocidad <select class="sp-speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
       </div>
       <div class="sp-message" role="status" aria-live="polite"></div>
       <div class="sp-controls">
@@ -92,8 +105,8 @@ export class SatoruPlayer {
           <span class="sp-duration">0:00</span>
         </div>
         <div class="sp-bottom">
-          <button class="sp-language sp-pill" aria-label="Language and subtitles" aria-expanded="false" hidden>${icon('subtitles')}<span>Language &amp; subtitles</span></button>
-          <label class="sp-quality-wrap sp-pill" hidden>${icon('quality')}<span>Quality</span><select class="sp-quality" aria-label="Quality"></select></label>
+          <button class="sp-language sp-pill" aria-label="Language and subtitles" aria-expanded="false" hidden>${icon('subtitles')}<span>Idioma y subtítulos</span></button>
+          <button class="sp-quality-button sp-quality-wrap sp-pill" aria-label="Quality" aria-expanded="false" hidden>${icon('quality')}<span>Calidad</span></button>
           <div class="sp-bottom-end">
             <button class="sp-mute sp-circle" aria-label="Mute" title="Mute (M)">${icon('volume')}</button>
             <input class="sp-volume" aria-label="Volume" type="range" min="0" max="1" step="0.05" value="1">
@@ -102,7 +115,7 @@ export class SatoruPlayer {
         </div>
       </div>`;
     host.append(this.root);
-    this.video = this.el('video');
+    this.media = this.el<HTMLVideoElement>('video');
     const listen = (target: EventTarget, event: string, fn: EventListener) => target.addEventListener(event, fn, { signal: this.abort.signal });
     this.setTVMode(!!options.tv);
     for (const server of options.servers || []) {
@@ -123,13 +136,13 @@ export class SatoruPlayer {
       const panel = this.el('.sp-settings-panel'); const open = panel.hidden; this.closePanels(); panel.hidden = !open;
       this.el('.sp-settings').setAttribute('aria-expanded', String(!panel.hidden));
     });
+    listen(this.el('.sp-quality-button'), 'click', () => { const panel = this.el('.sp-quality-panel'), open = panel.hidden; this.closePanels(); panel.hidden = !open; this.el('.sp-quality-button').setAttribute('aria-expanded', String(open)); if (open) panel.querySelector<HTMLElement>('button')?.focus(); });
     listen(this.el('.sp-language'), 'click', () => {
       const panel = this.el('.sp-language-panel'), open = panel.hidden; this.closePanels(); panel.hidden = !open;
       this.el('.sp-language').setAttribute('aria-expanded', String(open));
-      if (open) Array.from(panel.querySelectorAll<HTMLElement>('select')).find(el => !el.closest('[hidden]'))?.focus();
+      if (open) panel.querySelector<HTMLElement>('button')?.focus();
     });
     listen(this.el('.sp-play'), 'click', () => void this.toggle());
-    listen(this.video, 'click', () => void this.toggle());
     listen(this.el('.sp-mute'), 'click', () => { this.video.muted = !this.video.muted; });
     listen(this.el('.sp-volume'), 'input', e => { this.video.volume = Number((e.target as HTMLInputElement).value); this.video.muted = false; });
     listen(this.el('.sp-seek'), 'input', e => { if (Number.isFinite(this.video.duration)) this.video.currentTime = Number((e.target as HTMLInputElement).value) / 100 * this.video.duration; });
@@ -144,31 +157,77 @@ export class SatoruPlayer {
     listen(this.el('.sp-subtitles'), 'change', e => {
       const value = (e.target as HTMLSelectElement).value;
       if (this.hls) { this.hls.subtitleTrack = Number(value); this.hls.subtitleDisplay = value !== '-1'; }
-      else Array.from(this.video.textTracks).forEach((track, i) => { track.mode = String(i) === value ? 'showing' : 'disabled'; });
+      else if (this.media.tagName === 'MOVI-PLAYER') {
+        const movi = this.media as MoviElement; const tracks = movi.player?.getSubtitleTracks() || [];
+        const index = Number(value);
+        if (index < 0) { void movi.selectSubtitleLang(null); void movi.player?.selectSubtitleTrack(null); }
+        else if (index < tracks.length) { void movi.selectSubtitleLang(null); void movi.player?.selectSubtitleTrack(tracks[index].id); }
+        else { void movi.player?.selectSubtitleTrack(null); void movi.selectSubtitleLang(movi.getSubtitleLangs()[index - tracks.length]?.lang || null); }
+      } else Array.from(this.video.textTracks || []).forEach((track, i) => { track.mode = String(i) === value ? 'showing' : 'disabled'; });
     });
-    for (const event of ['timeupdate', 'durationchange', 'play', 'pause', 'ended', 'volumechange', 'loadedmetadata']) listen(this.video, event, () => this.render());
-    listen(this.video, 'waiting', () => this.message('Buffering…'));
-    listen(this.video, 'playing', () => this.message(''));
-    listen(this.video, 'canplay', () => this.message(''));
-    listen(this.video, 'error', () => { if (!this.hls && this.video.error) this.fail(`Unable to play this source (${this.video.error.code}). Check the URL, codec, and server access.`); });
     listen(this.root, 'keydown', e => this.key(e as KeyboardEvent));
-    listen(this.video.textTracks, 'addtrack', this.subtitleChanged);
-    listen(this.video.textTracks, 'removetrack', this.subtitleChanged);
-    listen(this.video.textTracks, 'change', this.subtitleChanged);
-    this.nativeAudio = (this.video as HTMLVideoElement & { audioTracks?: NativeAudioTracks }).audioTracks;
-    if (this.nativeAudio) for (const event of ['addtrack', 'removetrack', 'change']) listen(this.nativeAudio, event, this.audioChanged);
+    this.bindMedia();
     this.observer = new ResizeObserver(([entry]) => this.root.classList.toggle('sp-compact', entry.contentRect.width < 600));
     this.observer.observe(this.root);
     if (options.source) void this.load(options.source);
   }
 
+  private bindMedia() {
+    this.mediaAbort.abort(); this.mediaAbort = new AbortController();
+    const listen = (target: EventTarget, event: string, fn: EventListener) => target.addEventListener(event, fn, { signal: this.mediaAbort.signal });
+    listen(this.media, 'click', () => void this.toggle());
+    for (const event of ['timeupdate', 'durationchange', 'play', 'pause', 'ended', 'volumechange', 'loadedmetadata']) listen(this.media, event, () => this.render());
+    for (const event of ['trackschange', 'audiotrackchange', 'subtitletrackchange', 'loadedmetadata']) listen(this.media, event, () => { this.syncAudio(); this.syncSubtitles(); this.render(); });
+    listen(this.media, 'waiting', () => this.message('Cargando…'));
+    listen(this.media, 'playing', () => this.message(''));
+    listen(this.media, 'canplay', () => this.message(''));
+    listen(this.media, 'statechange', event => { const state = (event as CustomEvent).detail; if (['ready', 'playing', 'paused'].includes(state)) this.message(''); else if (['loading', 'buffering', 'seeking'].includes(state)) this.message('Cargando…'); });
+    listen(this.media, 'error', event => { if (!this.hls) { const detail = (event as CustomEvent).detail; this.fail(detail?.message || this.video.error?.message || 'No se pudo reproducir la fuente. Revisa acceso, CORS y códec.'); } });
+    listen(this.media, 'errordisplay', event => { const detail = (event as CustomEvent).detail; this.fail(detail?.message || 'El motor no pudo reproducir la fuente.'); });
+    if (this.media.textTracks) for (const event of ['addtrack', 'removetrack', 'change']) listen(this.media.textTracks, event, this.subtitleChanged);
+    this.nativeAudio = (this.media as HTMLVideoElement & { audioTracks?: NativeAudioTracks }).audioTracks;
+    if (this.nativeAudio instanceof EventTarget) for (const event of ['addtrack', 'removetrack', 'change']) listen(this.nativeAudio, event, this.audioChanged);
+  }
+  async configure(value: unknown) {
+    const config = parseConfig(value); this.config = config; this.episodeIndex = config.episodeIndex ?? 0;
+    if (config.tv !== undefined) this.setTVMode(config.tv);
+    this.options.servers = config.servers || [];
+    const list = this.el('.sp-server-list'); list.replaceChildren();
+    for (const server of config.servers || []) {
+      const button = document.createElement('button'); button.textContent = server.label;
+      button.addEventListener('click', () => { void this.load(server.source); this.closePanels(); this.el('.sp-play').focus(); }, { signal: this.abort.signal }); list.append(button);
+    }
+    this.el('.sp-servers').hidden = !config.servers?.length;
+    this.updateEpisodes();
+    await this.load(config.episodes?.[this.episodeIndex] || config.source);
+  }
+  private updateEpisodes() {
+    if (!this.config?.episodes) { this.options.onPreviousEpisode = undefined; this.options.onNextEpisode = undefined; this.el('.sp-previous').hidden = true; this.el('.sp-next').hidden = true; return; }
+    this.options.onPreviousEpisode = this.episodeIndex > 0 ? () => this.changeEpisode(-1) : undefined;
+    this.options.onNextEpisode = this.episodeIndex < this.config.episodes.length - 1 ? () => this.changeEpisode(1) : undefined;
+    this.el('.sp-previous').hidden = !this.options.onPreviousEpisode;
+    this.el('.sp-next').hidden = !this.options.onNextEpisode;
+  }
+  private changeEpisode(delta: number) {
+    const next = this.episodeIndex + delta, source = this.config?.episodes?.[next]; if (!source) return;
+    this.episodeIndex = next; this.updateEpisodes(); void this.load(source); this.el('.sp-play').focus();
+  }
+  private async loadThumbnailVtt(url: string, generation: number) {
+    try { const absolute = new URL(url, location.href).href; const response = await fetch(absolute, { signal: this.abort.signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const frames = parseThumbnailVtt(await response.text(), response.url || absolute);
+      if (generation === this.generation && !this.destroyed) this.setThumbnails(frames);
+    } catch (error) { if (generation === this.generation && !this.destroyed) this.options.onError?.(`Miniaturas WebVTT: ${(error as Error).message}`); }
+  }
   async load(source: Source): Promise<void> {
     if (this.destroyed) return;
     const generation = ++this.generation;
     this.hls?.destroy(); this.hls = undefined;
+    this.mediaAbort.abort();
+    this.subtitleUrls.forEach(url => URL.revokeObjectURL(url)); this.subtitleUrls = [];
     this.video.pause();
-    this.video.removeAttribute('src'); this.video.replaceChildren(); this.video.load();
-    this.video.playbackRate = 1; this.el<HTMLSelectElement>('.sp-speed').value = '1';
+    this.video.remove();
+    this.el<HTMLSelectElement>('.sp-speed').value = '1';
     this.el('.sp-language').hidden = true;
     for (const name of ['audio', 'quality', 'subtitle']) this.el(`.sp-${name}-wrap`).hidden = true;
     this.root.classList.remove('sp-loaded');
@@ -178,11 +237,46 @@ export class SatoruPlayer {
     catch { this.fail('Enter a valid HTTP(S) video URL.'); return; }
     const isHls = source.type === 'hls' || (source.type !== 'mp4' && /\.m3u8$/i.test(url.pathname));
     this.el('.sp-title').textContent = source.title || 'Untitled video';
-    const logo = this.el<HTMLImageElement>('.sp-title-logo'); logo.hidden = !source.titleLogo; this.el('.sp-title').hidden = !!source.titleLogo;
+    const logo = this.el<HTMLImageElement>('.sp-title-logo');
+    logo.onerror = () => { logo.hidden = true; this.el('.sp-title').hidden = false; }; logo.hidden = !source.titleLogo; this.el('.sp-title').hidden = !!source.titleLogo;
     logo.alt = source.title || 'Video title'; if (source.titleLogo) logo.src = source.titleLogo; else logo.removeAttribute('src');
     this.setThumbnails(source.thumbnails || []);
     this.el('.sp-metadata').replaceChildren(...(source.metadata || []).map(text => { const span = document.createElement('span'); span.textContent = text; return span; }));
     this.closePanels();
+    if (isHls) this.media = document.createElement('video');
+    else {
+      this.message('Preparando motor de reproducción…');
+      try {
+        await import('movi-player/element/slim');
+        if (generation !== this.generation || this.destroyed) return;
+        const movi = document.createElement('movi-player') as MoviElement;
+        movi.setAttribute('nohotkeys', ''); movi.setAttribute('noerrorscreen', '');
+        movi.setAttribute('preload', 'metadata'); movi.setAttribute('playsinline', '');
+        movi.setAttribute('engine', 'wasm'); movi.setAttribute('buffersize', '32');
+        movi.wasmUrl = this.options.wasmUrl || (await import('movi-player/movi.wasm?url')).default;
+        if (generation !== this.generation || this.destroyed) return;
+        this.media = movi;
+      } catch { this.fail('No se pudo cargar el motor de reproducción.'); return; }
+    }
+    this.media.setAttribute('playsinline', '');
+    const pendingMedia = this.media;
+    const externalSubtitles = isHls ? [] : await Promise.all((source.subtitles || []).map(async subtitle => {
+      if (!/\.vtt(?:[?#]|$)/i.test(subtitle.src)) return subtitle;
+      try { const response = await fetch(new URL(subtitle.src, location.href), { signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(10000)]) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const text = normalizeSubtitleVtt(await response.text());
+        const src = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
+        if (generation !== this.generation || this.destroyed) { URL.revokeObjectURL(src); return subtitle; }
+        this.subtitleUrls.push(src); return { ...subtitle, src };
+      } catch { if (generation === this.generation && !this.destroyed) this.options.onError?.(`No se pudo cargar el subtítulo ${subtitle.label}.`); return subtitle; }
+    }));
+    if (generation !== this.generation || this.destroyed) { pendingMedia.remove(); return; }
+    if (!isHls) for (const subtitle of externalSubtitles) {
+        const track = document.createElement('track'); track.kind = 'subtitles'; track.src = subtitle.src;
+        track.label = subtitle.label; track.srclang = subtitle.language; track.default = subtitle.default || false;
+        this.media.append(track);
+      }
+    this.root.prepend(this.media); this.bindMedia();
     this.video.poster = source.poster || '';
     if (!isHls && source.subtitles?.length) this.video.crossOrigin = 'anonymous';
     else this.video.removeAttribute('crossorigin');
@@ -200,7 +294,7 @@ export class SatoruPlayer {
           hls.on(Engine.Events.SUBTITLE_TRACKS_UPDATED, this.subtitleChanged);
           hls.on(Engine.Events.SUBTITLE_TRACK_SWITCH, this.subtitleChanged);
           hls.on(Engine.Events.ERROR, (_, data) => { if (data.fatal) this.fail(`Stream failed: ${data.details}. Check the source and CORS permissions.`); });
-          hls.attachMedia(this.video); hls.loadSource(url.href);
+          hls.attachMedia(this.video as HTMLVideoElement); hls.loadSource(url.href);
         } else if (this.video.canPlayType('application/vnd.apple.mpegurl')) {
           this.video.src = url.href;
           if (this.options.autoplay) void this.play();
@@ -209,26 +303,21 @@ export class SatoruPlayer {
         this.video.src = url.href;
         if (this.options.autoplay) void this.play();
       }
-      // External WebVTT subtitles use the browser engine for direct files.
-      if (!isHls) for (const subtitle of source.subtitles || []) {
-        const track = document.createElement('track'); track.kind = 'subtitles'; track.src = subtitle.src;
-        track.label = subtitle.label; track.srclang = subtitle.language; track.default = subtitle.default || false;
-        this.video.append(track);
-      }
       this.syncAudio(); this.syncSubtitles(); this.render();
+      if (source.thumbnailVtt) void this.loadThumbnailVtt(source.thumbnailVtt, generation);
     } catch { if (generation === this.generation) this.fail('Could not initialize playback. Check your connection and try again.'); }
   }
   setTVMode(enabled: boolean) { this.root.classList.toggle('sp-tv', enabled); }
   private closePanels() {
-    for (const name of ['settings', 'server', 'language']) this.el(`.sp-${name}-panel`).hidden = true;
-    for (const name of ['settings', 'servers', 'language']) this.el(`.sp-${name}`).setAttribute('aria-expanded', 'false');
+    for (const name of ['settings', 'server', 'language', 'quality']) this.el(`.sp-${name}-panel`).hidden = true;
+    for (const name of ['settings', 'servers', 'language', 'quality-button']) this.el(`.sp-${name}`).setAttribute('aria-expanded', 'false');
   }
   private seekBy(seconds: number) { if (Number.isFinite(this.video.duration)) this.video.currentTime = Math.max(0, Math.min(this.video.duration, this.video.currentTime + seconds)); }
   private navigate(event: KeyboardEvent): boolean {
     if (!this.root.classList.contains('sp-tv')) return false;
     if (['Escape', 'Backspace', 'BrowserBack', 'GoBack'].includes(event.key) || event.keyCode === 10009) {
       event.preventDefault();
-      if (['server', 'settings', 'language'].some(name => !this.el(`.sp-${name}-panel`).hidden)) { this.closePanels(); this.el('.sp-play').focus(); }
+      if (['server', 'settings', 'language', 'quality'].some(name => !this.el(`.sp-${name}-panel`).hidden)) { this.closePanels(); this.el('.sp-play').focus(); }
       else this.options.onBack?.();
       return true;
     }
@@ -241,7 +330,7 @@ export class SatoruPlayer {
       active.dispatchEvent(new Event('change', { bubbles: true })); return true;
     }
     if (active?.matches('input[type=range]') && ['ArrowLeft', 'ArrowRight'].includes(event.key)) return false;
-    const panel = ['server', 'settings', 'language'].map(name => this.el(`.sp-${name}-panel`)).find(el => !el.hidden) || this.root;
+    const panel = ['server', 'settings', 'language', 'quality'].map(name => this.el(`.sp-${name}-panel`)).find(el => !el.hidden) || this.root;
     const targets = Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)')).filter(el => el.getClientRects().length && !el.closest('[hidden]'));
     event.preventDefault();
     if (!targets.includes(active)) { (panel === this.root ? this.el('.sp-play') : targets[0])?.focus(); return true; }
@@ -256,11 +345,17 @@ export class SatoruPlayer {
   async play() { try { await this.video.play(); } catch (error) { if ((error as DOMException).name !== 'AbortError') this.message('Press play to start. If playback fails, check the source format.'); } }
   pause() { this.video.pause(); }
   async toggle() { if (!this.video.currentSrc && !this.hls) return; if (this.video.paused) await this.play(); else this.pause(); }
-  destroy() { this.destroyed = true; ++this.generation; this.abort.abort(); this.observer.disconnect(); this.hls?.destroy(); this.video.pause(); this.video.removeAttribute('src'); this.video.load(); this.root.remove(); }
+  destroy() { this.destroyed = true; ++this.generation; this.abort.abort(); this.observer.disconnect(); this.hls?.destroy(); this.video.pause(); this.video.removeAttribute('src'); this.mediaAbort.abort(); this.subtitleUrls.forEach(url => URL.revokeObjectURL(url)); this.video.remove(); this.root.remove(); }
   private message(message: string) { this.el('.sp-message').textContent = message; }
   private fail(message: string) { this.message(message); this.options.onError?.(message); }
   private select(selector: string, choices: { value: number; label: string }[], selected: number) {
     const select = this.el<HTMLSelectElement>(selector); select.replaceChildren(...choices.map(choice => new Option(choice.label, String(choice.value)))); select.value = String(selected);
+    const list = this.root.querySelector<HTMLElement>(`${selector}-list`);
+    if (list) {
+      const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.value : undefined;
+      list.replaceChildren(...choices.map(choice => { const button = document.createElement('button'); button.type = 'button'; button.dataset.value = String(choice.value); button.textContent = choice.label; button.setAttribute('role', 'radio'); button.setAttribute('aria-checked', String(choice.value === selected)); button.addEventListener('click', () => { select.value = String(choice.value); select.dispatchEvent(new Event('change', { bubbles: true })); this.select(selector, choices, choice.value); }, { signal: this.abort.signal }); return button; }));
+      if (focused !== undefined) list.querySelector<HTMLElement>(`[data-value="${focused}"]`)?.focus();
+    }
   }
   private syncQuality() {
     const levels = this.hls?.levels || [];
@@ -268,21 +363,28 @@ export class SatoruPlayer {
     this.select('.sp-quality', [{ value: -1, label: 'Auto' }, ...levels.map((level, i) => ({ value: i, label: level.height ? `${level.height}p` : `${Math.round(level.bitrate / 1000)} kbps` }))], this.hls?.autoLevelEnabled ? -1 : this.hls?.currentLevel ?? -1);
   }
   private syncAudio() {
+    if (this.media.tagName === 'MOVI-PLAYER') this.nativeAudio = (this.media as MoviElement).audioTracks as unknown as NativeAudioTracks;
     const tracks = this.hls ? this.hls.audioTracks : this.nativeAudio ? Array.from({ length: this.nativeAudio.length }, (_, i) => this.nativeAudio![i]) : [];
     this.el('.sp-audio-wrap').hidden = tracks.length < 2;
-    const choices = tracks.map((track, i) => ({ value: i, label: ('name' in track ? track.name : track.label) || ('language' in track ? track.language : track.lang) || `Audio ${i + 1}` }));
+    const choices = tracks.map((track, i) => ({ value: i, label: [languageName('language' in track ? track.language : 'lang' in track ? track.lang : ''), ('name' in track ? track.name : track.label)].filter(Boolean).join(' · ') || `Audio ${i + 1}` }));
     this.syncLanguageButton();
     this.select('.sp-audio', choices, this.hls?.audioTrack ?? (this.nativeAudio ? Array.from({ length: this.nativeAudio.length }, (_, i) => this.nativeAudio![i]).findIndex(t => t.enabled) : 0));
   }
   private syncSubtitles() {
-    const tracks = this.hls ? this.hls.subtitleTracks : Array.from(this.video.textTracks);
+    const movi = this.media.tagName === 'MOVI-PLAYER' ? this.media as MoviElement : undefined;
+    const embedded = movi?.player?.getSubtitleTracks() || [];
+    const external = movi?.getSubtitleLangs() || [];
+    const tracks = this.hls ? this.hls.subtitleTracks : movi ? [...embedded, ...external.map(t => ({ label: t.label, language: t.lang }))] : Array.from(this.video.textTracks || []);
     this.el('.sp-subtitle-wrap').hidden = tracks.length === 0;
-    const choices = tracks.map((track, i) => ({ value: i, label: ('name' in track ? track.name : track.label) || ('language' in track ? track.language : track.lang) || `Subtitle ${i + 1}` }));
-    const selected = this.hls ? this.hls.subtitleTrack : Array.from(this.video.textTracks).findIndex(t => t.mode === 'showing');
+    const choices = tracks.map((track, i) => ({ value: i, label: [languageName('language' in track ? track.language : 'lang' in track ? track.lang : ''), ('name' in track ? track.name : track.label)].filter(Boolean).join(' · ') || `Subtítulos ${i + 1}` }));
+    choices.forEach((choice, i) => { if (choices.some((other, j) => j !== i && other.label === choice.label)) choice.label += ` · Pista ${i + 1}`; });
+    const activeExternal = external.findIndex(t => t.active);
+    const selected = this.hls ? this.hls.subtitleTrack : movi ? activeExternal >= 0 ? embedded.length + activeExternal : embedded.findIndex(t => t.id === movi.player?.trackManager.getActiveSubtitleTrack()?.id) : Array.from(this.video.textTracks || []).findIndex(t => t.mode === 'showing');
     this.syncLanguageButton();
-    this.select('.sp-subtitles', [{ value: -1, label: 'Off' }, ...choices], selected);
+    this.select('.sp-subtitles', [{ value: -1, label: 'Desactivados' }, ...choices], selected);
   }
   private syncLanguageButton() {
+    this.options.onTracks?.({ audio: this.hls?.audioTracks.length ?? this.nativeAudio?.length ?? 0, subtitles: this.hls?.subtitleTracks.length ?? (this.media.tagName === 'MOVI-PLAYER' ? ((this.media as MoviElement).player?.getSubtitleTracks().length ?? 0) + (this.media as MoviElement).getSubtitleLangs().length : this.video.textTracks?.length ?? 0) });
     this.el('.sp-language').hidden = this.el('.sp-audio-wrap').hidden && this.el('.sp-subtitle-wrap').hidden;
   }
   private setThumbnails(thumbnails: Thumbnail[]) {
@@ -292,7 +394,13 @@ export class SatoruPlayer {
       const button = document.createElement('button'); button.className = 'sp-scene'; button.type = 'button';
       button.setAttribute('aria-label', `Seek to ${time(thumbnail.time)}`);
       const img = document.createElement('img'); img.src = thumbnail.src; img.alt = ''; img.loading = 'lazy';
-      const stamp = document.createElement('span'); stamp.textContent = time(thumbnail.time); button.append(img, stamp);
+      if (thumbnail.xywh) {
+        const [x, y, width, height] = thumbnail.xywh;
+        const crop = document.createElement('span'); crop.className = 'sp-sprite'; crop.style.aspectRatio = `${width}/${height}`;
+        img.addEventListener('load', () => { const scale = 100 / width; img.style.width = `${img.naturalWidth * scale}%`; img.style.height = 'auto'; img.style.maxWidth = 'none'; img.style.position = 'absolute'; img.style.left = `${-x * scale}%`; img.style.top = `${-y / height * 100}%`; });
+        crop.append(img); button.append(crop);
+      }
+      const stamp = document.createElement('span'); stamp.textContent = time(thumbnail.time); if (!thumbnail.xywh) button.append(img); button.append(stamp);
       button.addEventListener('click', () => { if (Number.isFinite(this.video.duration)) this.video.currentTime = Math.min(thumbnail.time, this.video.duration); }, { signal: this.abort.signal });
       strip.append(button);
     }

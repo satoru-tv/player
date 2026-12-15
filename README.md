@@ -1,8 +1,8 @@
 # Satoru Player
 
-Private, framework-independent TypeScript web player and a Vercel-ready playground.
+One private TypeScript player, with a JSON configuration and a custom cinematic interface. Movi Player handles direct files (MKV/MP4, embedded audio/subtitles) through its WebAssembly/WebCodecs engine. HLS uses a lazily loaded hls.js engine behind the same controls.
 
-## Develop
+## Run
 
 ```sh
 npm ci
@@ -10,71 +10,104 @@ npm run dev -- --port 3000
 npm run build
 ```
 
-The playground builds to `site/`. The library builds separately to `dist/` with TypeScript declarations. The package is marked private to prevent accidental npm publication. Keep the GitHub repository private if the source should remain private; this setting does not change GitHub visibility.
+The demo builds to `site/`; the reusable library builds to `dist/`. `private: true` prevents accidental npm publication. The GitHub repository and deployed demo have independent access settings.
 
-## Use in another project
-
-Build this package and install it as a private workspace dependency or distribute its built package through your private registry. Git installs need a build step first; no compiled artifacts are committed.
+## Configure one player
 
 ```ts
 import { SatoruPlayer } from '@satoru-tv/player';
 import '@satoru-tv/player/style.css';
 
-const player = new SatoruPlayer(document.querySelector('#video')!, {
-  source: {
-    src: 'https://your-server.example/master.m3u8',
-    type: 'hls', // optional for URLs ending in .m3u8; set for extensionless streams
-    title: 'My video',
-    metadata: ['2025', 'HD'], // optional labels supplied by your app
-  },
+const player = new SatoruPlayer(document.querySelector('#player')!, {
   onError: message => console.error(message),
+  onTracks: counts => console.log(counts),
+  onBack: () => history.back(),
+  onFavorite: selected => saveToYourWatchlist(selected),
 });
-
-await player.load({
-  src: 'https://your-server.example/video.mp4',
-  subtitles: [{ src: 'https://your-server.example/en.vtt', label: 'English', language: 'en' }],
-});
-// player.play(); player.pause();
-// When unmounting:
-player.destroy();
+await player.configure(config); // parsed JSON object
+// await player.load(source); await player.play(); player.pause();
+// player.setTVMode(true);
+// player.destroy(); // on unmount
 ```
 
-## Playback behavior
+`configure` validates before replacing the active source. The demo exposes an editable JSON field and applies changes to the same player instance.
 
-- Direct MP4 uses the browser media element and does not load hls.js.
-- HLS dynamically imports hls.js for explicit quality, audio, and subtitle selection on Media Source capable browsers. Native HLS is a fallback.
-- Audio and quality menus appear only for multiple discovered tracks/levels. Subtitles appear when at least one subtitle track exists, with an Off option.
-- HLS subtitles come from the manifest. External WebVTT subtitles are supported for direct files.
-- Native MP4 audio selection depends on the browser exposing `audioTracks`. Multiple embedded MP4 tracks cannot be guaranteed across browsers; package multi-audio content as HLS for reliable web selection.
-- Native HLS fallback may not expose manual quality selection. Codecs, DRM, and native platform limitations still apply. DRM, DASH, downloads, casting, native TV apps, and a content catalog are not implemented.
-- Finite videos support seeking. Live streams can play, but DVR seeking is not implemented.
-- HTTP(S) URLs must be accessible to the browser. Use HTTPS from HTTPS deployments. HLS manifests, segments, keys, and WebVTT files need correct CORS headers. No proxy or credentials are stored by the demo.
-- Phone and TV buttons preview web layouts; they do not emulate device codecs or certify TV hardware. White overlay controls put audio, subtitles, and quality along the bottom, with a combined language/subtitle panel and playback speed in top-right settings; optional `onBack` displays a back button. Pass `tv: true` or call `setTVMode(true)` to enable spatial remote navigation. In TV mode, arrows move focus; on sliders, left/right adjusts the value; on track selectors, left/right changes the selected option and up/down moves focus. Enter activates buttons and Back/Escape closes panels. Outside TV mode: focus the player, Space/Enter to toggle, arrows to seek/change volume, F fullscreen, M mute. Native controls retain standard keyboard behavior.
+```json
+{
+  "tv": true,
+  "source": {
+    "src": "https://your-cdn.example/movie.mkv",
+    "type": "mkv",
+    "title": "My movie",
+    "titleLogo": "https://your-cdn.example/logo.png",
+    "poster": "https://your-cdn.example/poster.jpg",
+    "metadata": ["2026", "HD", "5.1", "PG-13"],
+    "thumbnailVtt": "https://your-cdn.example/storyboard.vtt"
+  },
+  "servers": [
+    {
+      "label": "Primary",
+      "source": {"src": "https://your-cdn.example/movie.mkv", "title": "My movie"}
+    }
+  ]
+}
+```
 
-Current production build: library JS about 6.2 kB gzip, CSS about 3.1 kB gzip, plus separately loaded hls.js about 187 kB gzip when HLS is used. App builds include hls.js as its own lazy chunk; consumers need a bundler that preserves dynamic imports for the same behavior.
+Source `type` is optional (`auto`, `mkv`, `mp4`, `hls`). Set `hls` for extensionless manifest URLs. Relative asset URLs resolve against the host page. `titleLogo`, `poster`, `metadata`, and `thumbnailVtt` are optional. Logo images fall back to the accessible title if loading fails. Metadata badges are supplied by your app; they do not change the actual codec, channel count, or quality.
 
-## Test
+For episodes, add `episodes: Source[]` and `episodeIndex: 1`. The indexed episode becomes the active source; the previous/next buttons load its actual neighbors and hide at the playlist ends. Omit `episodes` for movies. `servers` is an alternative source list, not a list of separate player instances.
+
+Embedded and external subtitles can be selected from the same menu. Standard WebVTT timestamps with and without hours are normalized for Movi 0.4.1.
+
+For external subtitles on direct files, add `source.subtitles: [{ "src": "https://your-cdn.example/en.vtt", "label": "English", "language": "en" }]`. Embedded tracks do not need to be listed in JSON: the engine detects them in the media. The combined language/subtitle panel and quality panel use real track options. A single audio track or quality hides its selector. No subtitles hides their section.
+
+## WebVTT thumbnails and sprites
+
+`thumbnailVtt` is fetched by the player. Image URLs resolve relative to the VTT file, including redirected response URLs.
+
+```vtt
+WEBVTT
+
+00:00:00.000 --> 00:00:10.000
+images/scene-1.jpg
+
+00:00:10.000 --> 00:00:20.000
+images/sprite.jpg#xywh=240,0,240,135
+```
+
+Individual frames and `#xywh=x,y,width,height` sprite crops are supported. Alternatively, supply `source.thumbnails: [{ time: 0, end: 10, src: "/scene.jpg" }]`. Thumbnail buttons seek to their timestamps and highlight the active interval. Your media pipeline supplies production thumbnails; the player does not download the whole movie to generate a storyboard.
+
+## Playback and bundle behavior
+
+- Movi Player 0.4.1 is Apache-2.0 licensed. Its slim element and WASM are imported lazily for direct files. Its built-in controls/hotkeys are disabled; Satoru owns the interface and remote navigation. Embedded SRT/ASS and other tracks are decoded/rendered by Movi.
+- Movi has substantially more format support than a native video element. That comes with a larger optional download: the current demo's lazy JS engine is about 1.1 MB gzip and WASM about 2.25 MB gzip. Those are not part of the initial UI bundle. The HLS chunk is about 187 kB gzip.
+- The library's build externalizes Movi and hls.js. Use a bundler supporting dynamic imports and `?url` WASM assets (Vite is used here). The library's installed runtime dependencies include both. Optional `wasmUrl` on constructor options lets a host serve the WASM separately.
+- Raw files can expose multiple audio/subtitle tracks without server conversion. Actual codec/decode performance still depends on the browser/device. Only test results described below have been verified; TV hardware is not certified.
+- A single-resolution file does not contain a quality ladder. HLS manifests expose actual renditions for manual quality and Auto selection. JSON metadata does not manufacture renditions.
+- Cross-origin media requests need CORS and a reachable URL. Range support enables seeking. A denied/expired URL still needs repair at its origin. Client code cannot make a refused URL playable.
+- DRM, casting, offline downloads, and native TV applications are not implemented.
+
+## Remote control
+
+TV mode uses arrows for spatial focus, Enter/OK for activation, and Back/Escape for closing panels. On the seek slider, left/right adjusts the position; up/down leaves it. Menus expose focusable radio choices. Tab/Shift+Tab remain available. A screen-size preview does not emulate device hardware.
+
+## Verification
 
 ```sh
 npx playwright install chromium
 npm test
-# Or use an existing browser:
+# Or use an installed browser:
 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium npm test
 ```
 
-Tests verify direct-file engine loading, HLS quality/audio/subtitle discovery with deterministic manifests, source reset, invalid URL handling, and mobile overflow. Manifest fixtures verify control discovery, not decoded HLS media playback. Test real sources on target browsers/devices before production use.
+Integration tests load a real MKV fixture, verify automatic embedded audio/subtitle detection, change both selections, verify decoded playback and rendered subtitle text, navigate actual episode sources, seek WebVTT thumbnails and sprite crops, validate JSON rejection, check HLS quality discovery, and check phone layout.
 
-## Deploy the demo on Vercel
+The supplied Gofile Blade Runner URL was separately tested in Chromium: playback advanced and its two audio/four subtitle tracks were discovered. This is a point-in-time check, not a guarantee of third-party URL availability.
 
-1. Import `satoru-tv/player` into your Vercel account using its GitHub integration. Grant Vercel repository access if private.
-2. Use the repository root. `vercel.json` already selects Vite, `npm run build`, and `site` as output.
-3. Deploy. No API keys or environment variables are needed for public sample streams.
-4. GitHub pushes will trigger deployments after the integration is configured. Enable deployment protection if this test app should be private: a private GitHub repository alone does not make the deployed website private.
+## Demo assets
 
-The demo references third-party public samples from W3C, Shaka, and Mux. Availability and CORS policies can change. Never paste private service API keys into the URL field or client code. Signed video URLs are visible to the browser by design.
+The complete JSON example uses three 14-second test clips derived from the publicly available Sintel trailer (© Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), [Sintel](https://durian.blender.org/)). Clips retain the trailer's original English audio; a second, explicitly labeled ES test track contains a generated tone, not Spanish dubbing. Embedded ES/EN captions contain demonstration text rather than a transcript. The logo and thumbnail/VTT assets demonstrate configuration fields; they are not assets for the Gofile movie.
 
-### TV interface
+## Vercel
 
-Optional `onPreviousEpisode` and `onNextEpisode` callbacks display episode buttons. The center control toggles play/pause. `servers: [{ label, source }]` supplies actual playback alternatives for the top-right Servers panel. Optional `onFavorite` receives watchlist toggles; the host app owns persistence. Casting is not implemented. The demo uses the server icon in the top-right position rather than displaying an inactive cast control. TV behavior is browser-tested with keyboard events, not certified on TV hardware.
-
-Scene previews: supply `source.thumbnails: [{ time: 0, src: "/scene-0.jpg" }]` in seconds. Thumbnail buttons seek and highlight the active scene. A source without images hides the strip. Optional `source.titleLogo` uses a supplied image in place of the text title. The Sintel demo includes real sampled frames; external MKV sources need their own thumbnail assets.
+Import the repository using your GitHub integration. `vercel.json` selects Vite, `npm run build`, and `site/`. No API keys are required for the included local assets. The public demo currently publishes through Sites; GitHub pushes require a connected account with write access, and no Vercel connection is configured here.

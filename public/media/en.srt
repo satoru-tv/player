@@ -1,0 +1,11 @@
+1
+00:00:00,000 --> 00:00:04,000
+English · demonstration subtitles
+
+2
+00:00:04,000 --> 00:00:08,000
+You can change tracks from the menu.
+
+3
+00:00:08,000 --> 00:00:14,000
+Satoru player preview.

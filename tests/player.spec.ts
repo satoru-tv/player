@@ -1,84 +1,106 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
-test('direct sources keep extra controls hidden and do not load HLS', async ({ page }) => {
-  const requests: string[] = [];
-  page.on('request', r => requests.push(r.url()));
-  await page.goto('/');
-  await page.getByRole('button', { name: /The simple one/ }).click();
-  await expect(page.locator('video')).toHaveAttribute('src', /trailer.mp4/);
-  await expect(page.getByLabel('Audio track', { exact: true })).toBeHidden();
-  await expect(page.getByLabel('Quality', { exact: true })).toBeHidden();
-  await expect(page.getByLabel('Subtitles', { exact: true })).toBeHidden();
-  expect(requests.some(url => /hls[._-]js|hls\.js/.test(url))).toBe(false);
-});
+async function apply(page: Page, config: unknown) {
+  await page.locator('#config-json').fill(JSON.stringify(config));
+  await page.getByRole('button', { name: 'Aplicar configuración', exact: true }).click();
+}
 
-test('HLS discovers multiple qualities and resets controls for MP4', async ({ page }) => {
-  await page.route('https://test-streams.mux.dev/**', route => {
-    if (route.request().url().endsWith('x36xhzz.m3u8')) return route.fulfill({ contentType: 'application/vnd.apple.mpegurl', headers: { 'Access-Control-Allow-Origin': '*' }, body: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nhigh.m3u8\n' });
-    return route.fulfill({ contentType: 'application/vnd.apple.mpegurl', body: '#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-ENDLIST\n' });
-  });
+test('Movi discovers embedded MKV tracks, switches them, and plays subtitles', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /Go with the flow/ }).click();
-  const quality = page.getByLabel('Quality', { exact: true });
-  await expect(quality).toBeVisible();
-  await expect(quality.locator('option')).toHaveText(['Auto', '360p', '720p']);
-  await quality.selectOption('0');
-  await expect(quality).toHaveValue('0');
-  await page.getByRole('button', { name: /The simple one/ }).click();
-  await expect(quality).toBeHidden();
-});
-
-test('HLS exposes audio languages and subtitles from manifest', async ({ page }) => {
-  await page.route('https://storage.googleapis.com/shaka-demo-assets/**', route => {
-    if (route.request().url().endsWith('hls.m3u8')) return route.fulfill({ contentType: 'application/vnd.apple.mpegurl', body: '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="en.m3u8"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Spanish",LANGUAGE="es",DEFAULT=NO,AUTOSELECT=YES,URI="es.m3u8"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English captions",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,URI="subs.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,AUDIO="audio",SUBTITLES="subs"\nvideo.m3u8\n' });
-    return route.fulfill({ contentType: 'application/vnd.apple.mpegurl', body: '#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-ENDLIST\n' });
-  });
-  await page.goto('/');
-  await page.getByRole('button', { name: /A different language/ }).click();
+  const media = page.locator('movi-player');
+  await expect(page.locator('#track-info')).toHaveText('Detectados: 2 audios · 2 subtítulos', { timeout: 30000 });
   await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
-  const audio = page.getByLabel('Audio track', { exact: true });
-  await expect(audio).toBeVisible();
-  await expect(audio.locator('option')).toHaveText(['English', 'Spanish']);
-  await audio.selectOption('1');
-  await expect(audio).toHaveValue('1');
-  await expect(page.getByLabel('Subtitles', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Quality', { exact: true })).toBeHidden();
+  const es = page.getByRole('radio', { name: /español.*tono de prueba/ });
+  await es.click();
+  await expect.poll(() => media.evaluate((v: any) => v.audioTracks.find((t: any) => t.enabled)?.language)).toBe('spa');
+  const spanishSub = page.locator('.sp-subtitles-list').getByRole('radio', { name: 'español', exact: true });
+  await spanishSub.click();
+  await expect.poll(() => media.evaluate((v: any) => v.player.trackManager.getActiveSubtitleTrack()?.language)).toBe('spa');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect.poll(() => media.evaluate((v: any) => v.currentTime)).toBeGreaterThan(0.2);
+  await expect(media.locator('.movi-subtitle-overlay')).toContainText(/Español|Puedes|Vista/, { timeout: 5000 });
 });
 
-test('mobile layout fits and invalid URLs are rejected', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+test('episode buttons load real neighboring sources and respect playlist boundaries', async ({ page }) => {
   await page.goto('/');
-  await page.getByLabel('SOURCE URL', { exact: true }).fill('javascript:alert(1)');
-  await page.getByRole('button', { name: 'Load video' }).click();
-  await expect(page.getByRole('alert')).toContainText('HTTP or HTTPS');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /\/media\/clip-2\.mkv$/, { timeout: 30000 });
+  await page.getByRole('button', { name: 'Previous episode', exact: true }).click();
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /\/media\/clip-1\.mkv$/);
+  await expect(page.getByRole('button', { name: 'Previous episode', exact: true })).toBeHidden();
+  await page.getByRole('button', { name: 'Next episode', exact: true }).click();
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /\/media\/clip-2\.mkv$/);
 });
 
-
-test('TV remote moves focus, selects a server, and closes it with Back', async ({ page }) => {
-  await page.route('**/download/direct/**', route => route.abort());
+test('WebVTT storyboard resolves relative images and supports seek and sprites', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'TV', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
-  await page.keyboard.press('ArrowUp');
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).not.toBeFocused();
+  await expect(page.locator('.sp-scene')).toHaveCount(8, { timeout: 30000 });
+  await expect(page.locator('.sp-scene img').first()).toHaveAttribute('src', /previews\/episode-01.jpg/);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState)).toBeGreaterThanOrEqual(2);
+  await page.getByRole('button', { name: 'Seek to 0:07', exact: true }).click();
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThanOrEqual(6.9);
+  await page.route('**/sprite.vtt', route => route.fulfill({ contentType: 'text/vtt', body: 'WEBVTT\n\n00:00:00.000 --> 00:00:05.000\n/previews/episode-01.jpg#xywh=10,10,100,50\n' }));
+  await apply(page, { source: { src: '/media/clip-1.mkv', thumbnailVtt: '/sprite.vtt' }, tv: true });
+  await expect(page.locator('.sp-scene')).toHaveCount(1);
+  await expect(page.locator('.sp-sprite')).toBeVisible();
+  await expect.poll(() => page.locator('.sp-sprite img').evaluate((img: HTMLImageElement) => img.style.left)).toBe('-10%');
+});
+
+test('remote navigation moves focus, selects a server, and Back closes the panel', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Play', exact: true }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeFocused();
   await page.getByRole('button', { name: 'Servers', exact: true }).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Gofile · EU Paris' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Principal · demo local', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.locator('.sp-server-panel')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
 });
 
-
-test('scene previews seek to their timestamps and reset on source changes', async ({ page }) => {
+test('invalid JSON is rejected without replacing the current source', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: /The simple one/ }).click();
-  await expect(page.locator('.sp-scene')).toHaveCount(8);
-  await page.waitForFunction(() => Number.isFinite(document.querySelector('video')!.duration));
-  await page.getByRole('button', { name: 'Seek to 0:21', exact: true }).click();
-  await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThanOrEqual(21);
-  await page.getByRole('button', { name: /Blade Runner 2049/ }).click();
-  await expect(page.locator('.sp-filmstrip')).toBeHidden();
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /\/media\/clip-2\.mkv$/, { timeout: 30000 });
+  await apply(page, { source: { src: 'javascript:alert(1)' } });
+  await expect(page.getByRole('alert')).toContainText('HTTP(S)');
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /\/media\/clip-2\.mkv$/);
+  await page.locator('#config-json').fill('{ broken json');
+  await page.getByRole('button', { name: 'Aplicar configuración', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('JSON inválido');
+});
+
+test('HLS detects quality choices and keeps the same public control surface', async ({ page }) => {
+  await page.route('https://test-streams.mux.dev/**', route => route.fulfill({ contentType: 'application/vnd.apple.mpegurl', body: route.request().url().endsWith('x36xhzz.m3u8') ? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nhigh.m3u8\n' : '#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-ENDLIST\n' }));
+  await page.goto('/'); await page.locator('#example').selectOption('hls');
+  await page.getByRole('button', { name: 'Quality', exact: true }).click();
+  await page.getByRole('radio', { name: '360p', exact: true }).click();
+  await expect(page.getByRole('radio', { name: '360p', exact: true })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.satoru-player')).toHaveCount(1);
+});
+
+test('phone layout fits the viewport and exposes the JSON editor', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.locator('#track-info')).toHaveText('Detectados: 2 audios · 2 subtítulos', { timeout: 30000 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
+  await expect(page.locator('.sp-language-panel')).toBeVisible();
+  expect(await page.locator('.sp-language-panel').evaluate(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })).toBe(true);
+  await page.screenshot({ path: 'test-results/json-player-phone.png', fullPage: true });
+});
+
+
+test('one-track files hide selectors and JSON can add an external subtitle', async ({ page }) => {
+  await page.goto('/');
+  await apply(page, { source: { src: '/media/single.mp4' }, tv: true });
+  await expect(page.locator('#track-info')).toHaveText('Detectados: 1 audios · 0 subtítulos', { timeout: 30000 });
+  await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeHidden();
+  await apply(page, { source: { src: '/media/single.mp4', subtitles: [{ src: '/media/es.vtt', label: 'Español externo', language: 'es' }] }, tv: true });
+  await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
+  await page.locator('.sp-subtitles-list').getByRole('radio', { name: /Español externo/ }).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.locator('movi-player').locator('.movi-subtitle-overlay')).toContainText(/Español|Puedes|Vista/, { timeout: 10000 });
 });

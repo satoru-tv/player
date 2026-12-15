@@ -3,9 +3,29 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "files": ["dist"],
-  "exports": {".": {"types": "./dist/player.d.ts", "import": "./dist/player.js"}, "./style.css": "./dist/player.css"},
-  "scripts": {"dev": "vite --host 0.0.0.0", "build": "tsc --noEmit && vite build && vite build --config vite.lib.config.ts && tsc --emitDeclarationOnly", "test": "playwright test", "preview": "vite preview --host 0.0.0.0"},
-  "dependencies": {"hls.js": "^1.6.15"},
-  "devDependencies": {"@playwright/test": "^1.57.0", "typescript": "^5.9.3", "vite": "^7.2.2"}
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/player.d.ts",
+      "import": "./dist/player.js"
+    },
+    "./style.css": "./dist/player.css"
+  },
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build && vite build --config vite.lib.config.ts && tsc --emitDeclarationOnly",
+    "test": "playwright test",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "hls.js": "^1.6.15",
+    "movi-player": "^0.4.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.57.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.2"
+  }
 }
