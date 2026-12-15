@@ -2,12 +2,25 @@ import './player.css';
 import type Hls from 'hls.js';
 
 export interface Subtitle { src: string; label: string; language: string; default?: boolean }
-export interface Source { src: string; type?: 'hls' | 'mp4'; title?: string; poster?: string; subtitles?: Subtitle[] }
-export interface PlayerOptions { source?: Source; autoplay?: boolean; onError?: (message: string) => void }
+export interface Source { src: string; type?: 'hls' | 'mp4'; title?: string; metadata?: string[]; poster?: string; subtitles?: Subtitle[] }
+export interface PlayerOptions { source?: Source; autoplay?: boolean; onBack?: () => void; onError?: (message: string) => void }
 interface NativeAudioTrack { id: string; label: string; language: string; enabled: boolean }
 interface NativeAudioTracks extends EventTarget { length: number; [index: number]: NativeAudioTrack }
 
 const time = (seconds: number) => Number.isFinite(seconds) ? `${Math.floor(seconds / 60)}:${Math.floor(seconds % 60).toString().padStart(2, '0')}` : 'LIVE';
+
+const icon = (name: string) => {
+  const paths: Record<string, string> = {
+    play: '<path d="m9 5 11 7-11 7Z" fill="currentColor" stroke="none"/>',
+    pause: '<path d="M8 5v14M16 5v14" stroke-width="4"/>',
+    volume: '<path d="M11 5 6 9H3v6h3l5 4V5ZM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/>',
+    mute: '<path d="M11 5 6 9H3v6h3l5 4V5ZM16 9l6 6m0-6-6 6"/>',
+    settings: '<path d="m9 3-1 3-3 1-2 3 2 2-1 3 2 3h3l2 3h3l1-3 3-1 2-3-2-2 1-3-2-3h-3l-2-3Z"/><circle cx="12" cy="12" r="3"/>',
+    fullscreen: '<path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/>',
+    back: '<path d="m12 4-8 8 8 8M4 12h17"/>',
+  };
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+};
 
 /** Framework-independent player. Call destroy() before removing its host. */
 export class SatoruPlayer {
@@ -33,26 +46,40 @@ export class SatoruPlayer {
     this.root.setAttribute('aria-label', 'Video player');
     this.root.innerHTML = `
       <video playsinline preload="metadata"></video>
-      <div class="sp-empty"><span class="sp-orbit">▷</span><strong>Your next frame starts here.</strong><span>Load a video to start watching</span></div>
-      <div class="sp-top"><span class="sp-title"></span><span class="sp-format"></span></div>
+      <div class="sp-empty"><span class="sp-orbit">${icon('play')}</span><strong>Your next frame starts here.</strong><span>Load a video to start watching</span></div>
+      <div class="sp-top">
+        <button class="sp-back sp-circle" aria-label="Go back" ${options.onBack ? '' : 'hidden'}>${icon('back')}</button>
+        <div class="sp-heading"><span class="sp-title"></span><div class="sp-metadata"></div></div>
+        <div class="sp-tools">
+          <div class="sp-volume-group"><button class="sp-mute sp-circle" aria-label="Mute" title="Mute (M)">${icon('volume')}</button><input class="sp-volume" aria-label="Volume" type="range" min="0" max="1" step="0.05" value="1"></div>
+          <label class="sp-audio-wrap" hidden>Audio <select class="sp-audio" aria-label="Audio track"></select></label>
+          <label class="sp-subtitle-wrap" hidden>CC <select class="sp-subtitles" aria-label="Subtitles"></select></label>
+          <button class="sp-settings sp-circle" aria-label="Settings" aria-expanded="false" title="Settings">${icon('settings')}</button>
+          <button class="sp-fullscreen sp-circle" aria-label="Enter fullscreen" title="Fullscreen (F)">${icon('fullscreen')}</button>
+        </div>
+      </div>
+      <div class="sp-settings-panel" hidden>
+        <span class="sp-panel-title">Playback settings</span>
+        <label class="sp-quality-wrap" hidden>Quality <select class="sp-quality" aria-label="Quality"></select></label>
+        <label>Speed <select class="sp-speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+      </div>
       <div class="sp-message" role="status" aria-live="polite"></div>
       <div class="sp-controls">
-        <input class="sp-seek" aria-label="Seek" type="range" min="0" max="100" value="0" step="0.1" disabled>
         <div class="sp-row">
-          <button class="sp-play" aria-label="Play" title="Play / pause (Space)">▶</button>
-          <button class="sp-mute" aria-label="Mute" title="Mute (M)">♪</button>
-          <input class="sp-volume" aria-label="Volume" type="range" min="0" max="1" step="0.05" value="1">
-          <span class="sp-time">0:00 / 0:00</span><div class="sp-spacer"></div>
-          <label class="sp-audio-wrap" hidden>Audio <select class="sp-audio" aria-label="Audio track"></select></label>
-          <label class="sp-quality-wrap" hidden>Quality <select class="sp-quality" aria-label="Quality"></select></label>
-          <label class="sp-subtitle-wrap" hidden>CC <select class="sp-subtitles" aria-label="Subtitles"></select></label>
-          <select class="sp-speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
-          <button class="sp-fullscreen" aria-label="Enter fullscreen" title="Fullscreen (F)">⛶</button>
+          <button class="sp-play sp-circle" aria-label="Play" title="Play / pause (Space)">${icon('play')}</button>
+          <span class="sp-current">0:00</span>
+          <input class="sp-seek" aria-label="Seek" type="range" min="0" max="100" value="0" step="0.1" disabled>
+          <span class="sp-duration">0:00</span>
         </div>
       </div>`;
     host.append(this.root);
     this.video = this.el('video');
     const listen = (target: EventTarget, event: string, fn: EventListener) => target.addEventListener(event, fn, { signal: this.abort.signal });
+    listen(this.el('.sp-back'), 'click', () => this.options.onBack?.());
+    listen(this.el('.sp-settings'), 'click', () => {
+      const panel = this.el('.sp-settings-panel'); panel.hidden = !panel.hidden;
+      this.el('.sp-settings').setAttribute('aria-expanded', String(!panel.hidden));
+    });
     listen(this.el('.sp-play'), 'click', () => void this.toggle());
     listen(this.video, 'click', () => void this.toggle());
     listen(this.el('.sp-mute'), 'click', () => { this.video.muted = !this.video.muted; });
@@ -102,7 +129,8 @@ export class SatoruPlayer {
     catch { this.fail('Enter a valid HTTP(S) video URL.'); return; }
     const isHls = source.type === 'hls' || (source.type !== 'mp4' && /\.m3u8$/i.test(url.pathname));
     this.el('.sp-title').textContent = source.title || 'Untitled video';
-    this.el('.sp-format').textContent = isHls ? 'HLS' : 'VIDEO';
+    this.el('.sp-metadata').replaceChildren(...(source.metadata || []).map(text => { const span = document.createElement('span'); span.textContent = text; return span; }));
+    this.el('.sp-settings-panel').hidden = true; this.el('.sp-settings').setAttribute('aria-expanded', 'false');
     this.video.poster = source.poster || '';
     if (!isHls && source.subtitles?.length) this.video.crossOrigin = 'anonymous';
     else this.video.removeAttribute('crossorigin');
@@ -167,11 +195,13 @@ export class SatoruPlayer {
   }
   private render() {
     const v = this.video;
-    this.el('.sp-play').textContent = v.paused ? '▶' : 'Ⅱ'; this.el('.sp-play').setAttribute('aria-label', v.paused ? 'Play' : 'Pause');
-    this.el('.sp-time').textContent = `${time(v.currentTime)} / ${time(v.duration || 0)}`;
+    this.el('.sp-play').innerHTML = icon(v.paused ? 'play' : 'pause'); this.el('.sp-play').setAttribute('aria-label', v.paused ? 'Play' : 'Pause');
+    this.el('.sp-current').textContent = time(v.currentTime);
+    this.el('.sp-duration').textContent = time(v.duration || 0);
     const seek = this.el<HTMLInputElement>('.sp-seek'); seek.disabled = !Number.isFinite(v.duration) || !v.duration; seek.value = seek.disabled ? '0' : String(v.currentTime / v.duration * 100);
+    seek.style.setProperty('--sp-progress', `${seek.value}%`);
     this.el<HTMLInputElement>('.sp-volume').value = String(v.muted ? 0 : v.volume);
-    this.el('.sp-mute').textContent = v.muted || v.volume === 0 ? '×' : '♪'; this.el('.sp-mute').setAttribute('aria-label', v.muted ? 'Unmute' : 'Mute');
+    this.el('.sp-mute').innerHTML = icon(v.muted || v.volume === 0 ? 'mute' : 'volume'); this.el('.sp-mute').setAttribute('aria-label', v.muted ? 'Unmute' : 'Mute');
   }
   private async fullscreen() {
     try {
@@ -181,7 +211,8 @@ export class SatoruPlayer {
     } catch { this.message('Fullscreen is unavailable in this context.'); }
   }
   private key(event: KeyboardEvent) {
-    if ((event.target as HTMLElement).matches('input, select, button') || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Escape') { this.el('.sp-settings-panel').hidden = true; this.el('.sp-settings').setAttribute('aria-expanded', 'false'); }
+    if ((event.target as HTMLElement).closest('input, select, button') || event.altKey || event.ctrlKey || event.metaKey) return;
     switch (event.key.toLowerCase()) {
       case ' ': case 'enter': event.preventDefault(); void this.toggle(); break;
       case 'arrowright': event.preventDefault(); if (Number.isFinite(this.video.duration)) this.video.currentTime = Math.min(this.video.duration, this.video.currentTime + 10); break;

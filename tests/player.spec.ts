@@ -19,6 +19,7 @@ test('HLS discovers multiple qualities and resets controls for MP4', async ({ pa
   });
   await page.goto('/');
   await page.getByRole('button', { name: /Go with the flow/ }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const quality = page.getByLabel('Quality', { exact: true });
   await expect(quality).toBeVisible();
   await expect(quality.locator('option')).toHaveText(['Auto', '360p', '720p']);

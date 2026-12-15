@@ -25,6 +25,7 @@ const player = new SatoruPlayer(document.querySelector('#video')!, {
     src: 'https://your-server.example/master.m3u8',
     type: 'hls', // optional for URLs ending in .m3u8; set for extensionless streams
     title: 'My video',
+    metadata: ['2025', 'HD'], // optional labels supplied by your app
   },
   onError: message => console.error(message),
 });
@@ -48,9 +49,9 @@ player.destroy();
 - Native HLS fallback may not expose manual quality selection. Codecs, DRM, and native platform limitations still apply. DRM, DASH, downloads, casting, native TV apps, and a content catalog are not implemented.
 - Finite videos support seeking. Live streams can play, but DVR seeking is not implemented.
 - HTTP(S) URLs must be accessible to the browser. Use HTTPS from HTTPS deployments. HLS manifests, segments, keys, and WebVTT files need correct CORS headers. No proxy or credentials are stored by the demo.
-- Phone and TV buttons preview web layouts; they do not emulate device codecs or certify TV hardware. Keyboard: focus the player, Space/Enter to toggle, arrows to seek/change volume, F fullscreen, M mute. Native controls retain standard keyboard behavior.
+- Phone and TV buttons preview web layouts; they do not emulate device codecs or certify TV hardware. White overlay controls use a settings panel for quality and speed; optional `onBack` displays a back button. Keyboard: focus the player, Space/Enter to toggle, arrows to seek/change volume, F fullscreen, M mute. Native controls retain standard keyboard behavior.
 
-Current production build: library JS about 3.8 kB gzip, CSS about 1 kB gzip, plus separately loaded hls.js about 187 kB gzip when HLS is used. App builds include hls.js as its own lazy chunk; consumers need a bundler that preserves dynamic imports for the same behavior.
+Current production build: library JS about 4.4 kB gzip, CSS about 1.7 kB gzip, plus separately loaded hls.js about 187 kB gzip when HLS is used. App builds include hls.js as its own lazy chunk; consumers need a bundler that preserves dynamic imports for the same behavior.
 
 ## Test
 
