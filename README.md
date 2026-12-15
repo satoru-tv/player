@@ -34,6 +34,7 @@ await player.configure(config); // parsed JSON object
 
 ```json
 {
+  "kind": "movie",
   "tv": true,
   "source": {
     "src": "https://your-cdn.example/movie.mkv",
@@ -55,11 +56,26 @@ await player.configure(config); // parsed JSON object
 
 Source `type` is optional (`auto`, `mkv`, `mp4`, `hls`). Set `hls` for extensionless manifest URLs. Relative asset URLs resolve against the host page. `titleLogo`, `poster`, `metadata`, and `thumbnailVtt` are optional. Logo images fall back to the accessible title if loading fails. Metadata badges are supplied by your app; they do not change the actual codec, channel count, or quality.
 
-For episodes, add `episodes: Source[]` and `episodeIndex: 1`. The indexed episode becomes the active source; the previous/next buttons load its actual neighbors and hide at the playlist ends. Omit `episodes` for movies. `servers` is an alternative source list, not a list of separate player instances.
+Use `kind: "movie"` for films; episode navigation is rejected on movies. For a series, use `kind: "series"` with one of these two navigation forms:
+
+```json
+{
+  "kind": "series",
+  "source": { "src": "https://your-cdn.example/episode-2.mkv" },
+  "series": {
+    "previous": { "src": "https://your-cdn.example/episode-1.mkv", "title": "Episode 1" },
+    "next": { "src": "https://your-cdn.example/episode-3.mkv", "title": "Episode 3" }
+  }
+}
+```
+
+Alternatively use `series: { episodes: Source[], index: 1 }`. The indexed episode becomes the active source. Do not combine a queue with previous/next links. Missing neighbors hide their buttons. With explicit links, navigating creates a return link to the episode you came from; for a longer sequence, supply the full episode queue or update the JSON from your app. Legacy top-level `episodes`/`episodeIndex` remain supported but cannot be mixed with `series`.
+
+Episode buttons sit directly above the frame strip inside the bottom control group, independently of loading/error overlays. No VTT or explicit thumbnail array means no frame strip; an inaccessible/invalid VTT does not enable one. Loading and transient timeout hints use only a spinner, with no connection-check text. The language/subtitle button stays at bottom-left, disabled while no tracks are known, and offers a single discovered audio track as well as multi-track sources. `servers` is an alternative source list, not a list of separate player instances.
 
 Embedded and external subtitles can be selected from the same menu. Standard WebVTT timestamps with and without hours are normalized for Movi 0.4.1.
 
-For external subtitles on direct files, add `source.subtitles: [{ "src": "https://your-cdn.example/en.vtt", "label": "English", "language": "en" }]`. Embedded tracks do not need to be listed in JSON: the engine detects them in the media. The combined language/subtitle panel and quality panel use real track options. A single audio track or quality hides its selector. No subtitles hides their section.
+For external subtitles on direct files, add `source.subtitles: [{ "src": "https://your-cdn.example/en.vtt", "label": "English", "language": "en" }]`. Embedded tracks do not need to be listed in JSON: the engine detects them in the media. The combined language/subtitle panel and quality panel use real track options. A single quality hides its selector; the language menu shows the actual audio tracks, including a single track. No subtitles hides their section.
 
 ## WebVTT thumbnails and sprites
 

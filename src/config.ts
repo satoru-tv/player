@@ -2,6 +2,8 @@ import type { Source } from './player';
 
 export interface PlayerConfig {
   source: Source;
+  kind?: 'movie' | 'series';
+  series?: { previous?: Source; next?: Source; episodes?: Source[]; index?: number };
   servers?: { label: string; source: Source }[];
   episodes?: Source[];
   episodeIndex?: number;
@@ -39,6 +41,20 @@ function source(value: unknown, path: string) {
 export function parseConfig(value: unknown): PlayerConfig {
   if (!record(value)) throw new Error('La configuración debe ser un objeto JSON.');
   source(value.source, 'source');
+  if (value.kind !== undefined && !['movie', 'series'].includes(String(value.kind))) throw new Error('kind debe ser movie o series.');
+  if (value.kind === 'movie' && (value.series !== undefined || value.episodes !== undefined)) throw new Error('Una película no admite navegación de episodios.');
+  if (value.series !== undefined && (value.episodes !== undefined || value.episodeIndex !== undefined)) throw new Error('Usa series para la navegación; no mezcles el formato anterior.');
+  if (value.series !== undefined) {
+    if (!record(value.series)) throw new Error('series debe ser un objeto.');
+    if (value.series.previous !== undefined) source(value.series.previous, 'series.previous');
+    if (value.series.next !== undefined) source(value.series.next, 'series.next');
+    if (value.series.episodes !== undefined) {
+      if (!Array.isArray(value.series.episodes) || !value.series.episodes.length) throw new Error('series.episodes debe contener episodios.');
+      value.series.episodes.forEach((entry, i) => source(entry, `series.episodes[${i}]`));
+    }
+    if (value.series.index !== undefined && (!Number.isInteger(value.series.index) || Number(value.series.index) < 0 || !Array.isArray(value.series.episodes) || Number(value.series.index) >= value.series.episodes.length)) throw new Error('series.index no corresponde a un episodio.');
+    if (value.series.episodes !== undefined && (value.series.previous !== undefined || value.series.next !== undefined)) throw new Error('Usa una lista de episodios o enlaces previous/next, no ambos.');
+  }
   if (value.tv !== undefined && typeof value.tv !== 'boolean') throw new Error('tv debe ser true o false.');
   if (value.servers !== undefined) {
     if (!Array.isArray(value.servers)) throw new Error('servers debe ser una lista.');
@@ -49,5 +65,5 @@ export function parseConfig(value: unknown): PlayerConfig {
     value.episodes.forEach((episode, i) => source(episode, `episodes[${i}]`));
   }
   if (value.episodeIndex !== undefined && (!Number.isInteger(value.episodeIndex) || Number(value.episodeIndex) < 0 || !Array.isArray(value.episodes) || Number(value.episodeIndex) >= value.episodes.length)) throw new Error('episodeIndex no corresponde a un episodio.');
-  return value as unknown as PlayerConfig;
+  return { ...value, kind: value.kind ?? (value.series || value.episodes ? 'series' : 'movie') } as unknown as PlayerConfig;
 }

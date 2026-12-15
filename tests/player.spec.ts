@@ -48,6 +48,7 @@ test('WebVTT storyboard resolves relative images and supports seek and sprites',
 
 test('remote navigation moves focus, selects a server, and Back closes the panel', async ({ page }) => {
   await page.goto('/');
+  await expect(page.locator('.sp-spinner')).toBeHidden({ timeout: 30000 });
   await page.getByRole('button', { name: 'Play', exact: true }).focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeFocused();
@@ -95,7 +96,8 @@ test('one-track files hide selectors and JSON can add an external subtitle', asy
   await page.goto('/');
   await apply(page, { source: { src: '/media/single.mp4' }, tv: true });
   await expect(page.locator('#track-info')).toHaveText('Detectados: 1 audios · 0 subtítulos', { timeout: 30000 });
-  await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeHidden();
   await apply(page, { source: { src: '/media/single.mp4', subtitles: [{ src: '/media/es.vtt', label: 'Español externo', language: 'es' }] }, tv: true });
   await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
@@ -103,4 +105,42 @@ test('one-track files hide selectors and JSON can add an external subtitle', asy
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect(page.locator('movi-player').locator('.movi-subtitle-overlay')).toContainText(/Español|Puedes|Vista/, { timeout: 10000 });
+});
+
+
+test('loading uses only a spinner and episode links remain usable next to the storyboard', async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/clip-2.mkv', async route => { await gate; await route.continue().catch(() => {}); });
+  await page.goto('/');
+  await expect(page.locator('.sp-spinner')).toBeVisible({ timeout: 30000 });
+  await expect(page.locator('.sp-message')).toBeEmpty();
+  await expect(page.getByRole('button', { name: 'Previous episode', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeVisible();
+  expect(await page.locator('.sp-controls').evaluate(el => el.querySelector('.sp-episode-row')?.nextElementSibling?.classList.contains('sp-filmstrip'))).toBe(true);
+  await page.getByRole('button', { name: 'Previous episode', exact: true }).click();
+  release();
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /clip-1\.mkv$/);
+  await expect(page.locator('#track-info')).toHaveText('Detectados: 2 audios · 2 subtítulos', { timeout: 30000 });
+  await page.locator('movi-player').evaluate(el => el.dispatchEvent(new CustomEvent('errordisplay', { detail: { message: 'This is taking too long to load. Check your connection, then try again.' } })));
+  await expect(page.locator('.sp-spinner')).toBeVisible();
+  await expect(page.locator('.sp-message')).toBeEmpty();
+  await expect(page.locator('#status')).not.toContainText('Check your connection');
+});
+
+test('movie JSON omits series and VTT; linked episode JSON loads supplied URLs', async ({ page }) => {
+  await page.goto('/');
+  await apply(page, { kind: 'movie', source: { src: '/media/clip-1.mkv' }, tv: true });
+  await expect(page.locator('.sp-episode-row')).toBeHidden();
+  await expect(page.locator('.sp-filmstrip')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeVisible();
+  await apply(page, { kind: 'series', source: { src: '/media/clip-1.mkv' }, series: { next: { src: '/media/clip-3.mkv' } }, tv: true });
+  await expect(page.getByRole('button', { name: 'Previous episode', exact: true })).toBeHidden();
+  await page.getByRole('button', { name: 'Next episode', exact: true }).click();
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /clip-3\.mkv$/);
+  await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeHidden();
+  await page.getByRole('button', { name: 'Previous episode', exact: true }).click();
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /clip-1\.mkv$/);
+  await apply(page, { kind: 'movie', source: { src: '/media/clip-1.mkv' }, series: { next: { src: '/media/clip-2.mkv' } } });
+  await expect(page.getByRole('alert')).toContainText('Una película');
 });

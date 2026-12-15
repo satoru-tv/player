@@ -7,7 +7,7 @@ const clips: Source[] = [1, 2, 3].map(i => ({
   metadata: [`Clip ${i} de 3`, 'MKV', 'Demo'],
   ...(i === 2 ? { thumbnailVtt: '/previews/episode.vtt' } : {})
 }));
-const demo: PlayerConfig = { tv: true, source: clips[1], servers: [{ label: 'Principal · demo local', source: clips[1] }], episodes: clips, episodeIndex: 1 };
+const demo: PlayerConfig = { kind: 'series', tv: true, source: clips[1], servers: [{ label: 'Principal · demo local', source: clips[1] }], series: { episodes: clips, index: 1 } };
 const movie: Source = {
   src: 'https://cold-eu-par-2.gofile.io/download/direct/8c6585ca-ec63-4d76-bf28-b6e2b4bc2fc8/335984%20-%20Blade%20Runner%202049%20(2017).BDrip%201080p%20(Spanish-English%2BSubs).mkv?inline=true',
   type: 'mkv', title: 'Blade Runner 2049', metadata: ['2017', 'MKV', '1080p']
@@ -40,8 +40,8 @@ async function apply(config: unknown) {
   } catch (error) { document.querySelector('#config-error')!.textContent = (error as Error).message; }
 }
 function example(value: string): PlayerConfig {
-  if (value === 'movie') return { tv: true, source: movie, servers: [{ label: 'Gofile · EU París', source: movie }] };
-  if (value === 'hls') return { tv: true, source: { src: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8', type: 'hls', title: 'Big Buck Bunny', metadata: ['HLS', 'Calidad adaptable'] } };
+  if (value === 'movie') return { kind: 'movie', tv: true, source: movie, servers: [{ label: 'Gofile · EU París', source: movie }] };
+  if (value === 'hls') return { kind: 'movie', tv: true, source: { src: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8', type: 'hls', title: 'Big Buck Bunny', metadata: ['HLS', 'Calidad adaptable'] } };
   return demo;
 }
 document.querySelector('#example')!.addEventListener('change', event => { const config = example((event.target as HTMLSelectElement).value); editor.value = JSON.stringify(config, null, 2); void apply(config); });

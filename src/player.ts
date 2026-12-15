@@ -82,10 +82,6 @@ export class SatoruPlayer {
         <button class="sp-play" aria-label="Play" title="Play / pause (Space)">${icon('play')}</button>
 
       </div>
-      <div class="sp-episode-row">
-        <button class="sp-previous sp-pill" aria-label="Previous episode" ${options.onPreviousEpisode ? '' : 'hidden'}>${icon('previous')}<span>Episodio anterior</span></button>
-        <button class="sp-next sp-pill" aria-label="Next episode" ${options.onNextEpisode ? '' : 'hidden'}><span>Siguiente episodio</span>${icon('next')}</button>
-      </div>
       <div class="sp-language-panel" hidden><strong>Idioma y subtítulos</strong>
         <div class="sp-audio-wrap" hidden>Audio<select class="sp-audio" aria-label="Audio track" hidden></select><div class="sp-audio-list sp-options"></div></div>
         <div class="sp-subtitle-wrap" hidden>Subtítulos<select class="sp-subtitles" aria-label="Subtitles" hidden></select><div class="sp-subtitles-list sp-options"></div></div>
@@ -96,8 +92,14 @@ export class SatoruPlayer {
         <span class="sp-panel-title">Ajustes de reproducción</span>
         <label>Velocidad <select class="sp-speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
       </div>
+      <div class="sp-spinner" role="status" aria-label="Cargando video" hidden></div>
       <div class="sp-message" role="status" aria-live="polite"></div>
       <div class="sp-controls">
+      <div class="sp-episode-row">
+        <button class="sp-previous sp-pill" aria-label="Previous episode" ${options.onPreviousEpisode ? '' : 'hidden'}>${icon('previous')}<span>Episodio anterior</span></button>
+        <button class="sp-next sp-pill" aria-label="Next episode" ${options.onNextEpisode ? '' : 'hidden'}><span>Siguiente episodio</span>${icon('next')}</button>
+      </div>
+
         <div class="sp-filmstrip" aria-label="Scene previews" hidden></div>
         <div class="sp-row">
           <span class="sp-current">0:00</span>
@@ -120,7 +122,7 @@ export class SatoruPlayer {
     this.setTVMode(!!options.tv);
     for (const server of options.servers || []) {
       const button = document.createElement('button'); button.textContent = server.label;
-      button.addEventListener('click', () => { void this.load(server.source); this.closePanels(); this.el('.sp-play').focus(); }, { signal: this.abort.signal });
+      button.addEventListener('click', () => { void this.load(server.source); this.closePanels(); this.focusPrimary(); }, { signal: this.abort.signal });
       this.el('.sp-server-list').append(button);
     }
     listen(this.el('.sp-servers'), 'click', () => {
@@ -183,34 +185,44 @@ export class SatoruPlayer {
     listen(this.media, 'canplay', () => this.message(''));
     listen(this.media, 'statechange', event => { const state = (event as CustomEvent).detail; if (['ready', 'playing', 'paused'].includes(state)) this.message(''); else if (['loading', 'buffering', 'seeking'].includes(state)) this.message('Cargando…'); });
     listen(this.media, 'error', event => { if (!this.hls) { const detail = (event as CustomEvent).detail; this.fail(detail?.message || this.video.error?.message || 'No se pudo reproducir la fuente. Revisa acceso, CORS y códec.'); } });
-    listen(this.media, 'errordisplay', event => { const detail = (event as CustomEvent).detail; this.fail(detail?.message || 'El motor no pudo reproducir la fuente.'); });
+    listen(this.media, 'errordisplay', event => { const detail = (event as CustomEvent).detail; const message = detail?.message || 'El motor no pudo reproducir la fuente.'; if (/taking (?:too )?long|check your connection|read timeout|timed out|timeout at \d+|loading/i.test(message)) this.message('Cargando…'); else this.fail(message); });
     if (this.media.textTracks) for (const event of ['addtrack', 'removetrack', 'change']) listen(this.media.textTracks, event, this.subtitleChanged);
     this.nativeAudio = (this.media as HTMLVideoElement & { audioTracks?: NativeAudioTracks }).audioTracks;
     if (this.nativeAudio instanceof EventTarget) for (const event of ['addtrack', 'removetrack', 'change']) listen(this.nativeAudio, event, this.audioChanged);
   }
   async configure(value: unknown) {
-    const config = parseConfig(value); this.config = config; this.episodeIndex = config.episodeIndex ?? 0;
+    const config = parseConfig(value); this.config = config; this.episodeIndex = config.series?.index ?? config.episodeIndex ?? 0;
     if (config.tv !== undefined) this.setTVMode(config.tv);
     this.options.servers = config.servers || [];
     const list = this.el('.sp-server-list'); list.replaceChildren();
     for (const server of config.servers || []) {
       const button = document.createElement('button'); button.textContent = server.label;
-      button.addEventListener('click', () => { void this.load(server.source); this.closePanels(); this.el('.sp-play').focus(); }, { signal: this.abort.signal }); list.append(button);
+      button.addEventListener('click', () => { void this.load(server.source); this.closePanels(); this.focusPrimary(); }, { signal: this.abort.signal }); list.append(button);
     }
     this.el('.sp-servers').hidden = !config.servers?.length;
     this.updateEpisodes();
-    await this.load(config.episodes?.[this.episodeIndex] || config.source);
+    await this.load((config.series?.episodes || config.episodes)?.[this.episodeIndex] || config.source);
   }
   private updateEpisodes() {
-    if (!this.config?.episodes) { this.options.onPreviousEpisode = undefined; this.options.onNextEpisode = undefined; this.el('.sp-previous').hidden = true; this.el('.sp-next').hidden = true; return; }
-    this.options.onPreviousEpisode = this.episodeIndex > 0 ? () => this.changeEpisode(-1) : undefined;
-    this.options.onNextEpisode = this.episodeIndex < this.config.episodes.length - 1 ? () => this.changeEpisode(1) : undefined;
+    const config = this.config;
+    const episodes = config?.series?.episodes || config?.episodes;
+    const series = config?.kind === 'series';
+    this.options.onPreviousEpisode = series && (episodes ? this.episodeIndex > 0 : !!config?.series?.previous) ? () => this.changeEpisode(-1) : undefined;
+    this.options.onNextEpisode = series && (episodes ? this.episodeIndex < episodes.length - 1 : !!config?.series?.next) ? () => this.changeEpisode(1) : undefined;
     this.el('.sp-previous').hidden = !this.options.onPreviousEpisode;
     this.el('.sp-next').hidden = !this.options.onNextEpisode;
+    this.el('.sp-episode-row').hidden = !this.options.onPreviousEpisode && !this.options.onNextEpisode;
   }
   private changeEpisode(delta: number) {
-    const next = this.episodeIndex + delta, source = this.config?.episodes?.[next]; if (!source) return;
-    this.episodeIndex = next; this.updateEpisodes(); void this.load(source); this.el('.sp-play').focus();
+    const config = this.config; if (!config || config.kind !== 'series') return;
+    const episodes = config.series?.episodes || config.episodes;
+    const next = this.episodeIndex + delta;
+    const source = episodes ? episodes[next] : delta < 0 ? config.series?.previous : config.series?.next;
+    if (!source) return;
+    if (episodes) this.episodeIndex = next;
+    else config.series = delta < 0 ? { next: config.source } : { previous: config.source };
+    config.source = source;
+    this.updateEpisodes(); void this.load(source); this.focusPrimary();
   }
   private async loadThumbnailVtt(url: string, generation: number) {
     try { const absolute = new URL(url, location.href).href; const response = await fetch(absolute, { signal: this.abort.signal });
@@ -228,7 +240,8 @@ export class SatoruPlayer {
     this.video.pause();
     this.video.remove();
     this.el<HTMLSelectElement>('.sp-speed').value = '1';
-    this.el('.sp-language').hidden = true;
+    this.el<HTMLButtonElement>('.sp-language').hidden = false;
+    this.el<HTMLButtonElement>('.sp-language').disabled = true;
     for (const name of ['audio', 'quality', 'subtitle']) this.el(`.sp-${name}-wrap`).hidden = true;
     this.root.classList.remove('sp-loaded');
     this.message('');
@@ -313,11 +326,12 @@ export class SatoruPlayer {
     for (const name of ['settings', 'servers', 'language', 'quality-button']) this.el(`.sp-${name}`).setAttribute('aria-expanded', 'false');
   }
   private seekBy(seconds: number) { if (Number.isFinite(this.video.duration)) this.video.currentTime = Math.max(0, Math.min(this.video.duration, this.video.currentTime + seconds)); }
+  private focusPrimary() { if (getComputedStyle(this.el('.sp-play')).visibility === 'hidden') this.root.focus(); else this.el('.sp-play').focus(); }
   private navigate(event: KeyboardEvent): boolean {
     if (!this.root.classList.contains('sp-tv')) return false;
     if (['Escape', 'Backspace', 'BrowserBack', 'GoBack'].includes(event.key) || event.keyCode === 10009) {
       event.preventDefault();
-      if (['server', 'settings', 'language', 'quality'].some(name => !this.el(`.sp-${name}-panel`).hidden)) { this.closePanels(); this.el('.sp-play').focus(); }
+      if (['server', 'settings', 'language', 'quality'].some(name => !this.el(`.sp-${name}-panel`).hidden)) { this.closePanels(); this.focusPrimary(); }
       else this.options.onBack?.();
       return true;
     }
@@ -331,9 +345,13 @@ export class SatoruPlayer {
     }
     if (active?.matches('input[type=range]') && ['ArrowLeft', 'ArrowRight'].includes(event.key)) return false;
     const panel = ['server', 'settings', 'language', 'quality'].map(name => this.el(`.sp-${name}-panel`)).find(el => !el.hidden) || this.root;
-    const targets = Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)')).filter(el => el.getClientRects().length && !el.closest('[hidden]'));
+    const targets = Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)')).filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[hidden]'));
     event.preventDefault();
-    if (!targets.includes(active)) { (panel === this.root ? this.el('.sp-play') : targets[0])?.focus(); return true; }
+    if (!targets.includes(active)) { (panel === this.root && targets.includes(this.el('.sp-play')) ? this.el('.sp-play') : targets[0])?.focus(); return true; }
+    if (active === this.el('.sp-play') && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      const episode = this.el(event.key === 'ArrowLeft' ? '.sp-previous' : '.sp-next');
+      if (targets.includes(episode)) { episode.focus(); return true; }
+    }
     const rect = active.getBoundingClientRect(), x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
     const horizontal = ['ArrowLeft', 'ArrowRight'].includes(event.key), sign = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
     const ranked = targets.filter(el => el !== active).map(el => {
@@ -346,8 +364,14 @@ export class SatoruPlayer {
   pause() { this.video.pause(); }
   async toggle() { if (!this.video.currentSrc && !this.hls) return; if (this.video.paused) await this.play(); else this.pause(); }
   destroy() { this.destroyed = true; ++this.generation; this.abort.abort(); this.observer.disconnect(); this.hls?.destroy(); this.video.pause(); this.video.removeAttribute('src'); this.mediaAbort.abort(); this.subtitleUrls.forEach(url => URL.revokeObjectURL(url)); this.video.remove(); this.root.remove(); }
-  private message(message: string) { this.el('.sp-message').textContent = message; }
-  private fail(message: string) { this.message(message); this.options.onError?.(message); }
+  private message(message: string) {
+    const loading = /loading|buffering|cargando|preparando|taking (?:too )?long|check your connection|read timeout|timed out|timeout at \d+/i.test(message);
+    this.el('.sp-spinner').hidden = !loading;
+    this.root.classList.toggle('sp-loading', loading);
+    this.root.setAttribute('aria-busy', String(loading));
+    this.el('.sp-message').textContent = loading ? '' : message;
+  }
+  private fail(message: string) { this.message(message); if (!this.root.classList.contains('sp-loading')) this.options.onError?.(message); }
   private select(selector: string, choices: { value: number; label: string }[], selected: number) {
     const select = this.el<HTMLSelectElement>(selector); select.replaceChildren(...choices.map(choice => new Option(choice.label, String(choice.value)))); select.value = String(selected);
     const list = this.root.querySelector<HTMLElement>(`${selector}-list`);
@@ -365,7 +389,7 @@ export class SatoruPlayer {
   private syncAudio() {
     if (this.media.tagName === 'MOVI-PLAYER') this.nativeAudio = (this.media as MoviElement).audioTracks as unknown as NativeAudioTracks;
     const tracks = this.hls ? this.hls.audioTracks : this.nativeAudio ? Array.from({ length: this.nativeAudio.length }, (_, i) => this.nativeAudio![i]) : [];
-    this.el('.sp-audio-wrap').hidden = tracks.length < 2;
+    this.el('.sp-audio-wrap').hidden = tracks.length < 1;
     const choices = tracks.map((track, i) => ({ value: i, label: [languageName('language' in track ? track.language : 'lang' in track ? track.lang : ''), ('name' in track ? track.name : track.label)].filter(Boolean).join(' · ') || `Audio ${i + 1}` }));
     this.syncLanguageButton();
     this.select('.sp-audio', choices, this.hls?.audioTrack ?? (this.nativeAudio ? Array.from({ length: this.nativeAudio.length }, (_, i) => this.nativeAudio![i]).findIndex(t => t.enabled) : 0));
@@ -385,7 +409,8 @@ export class SatoruPlayer {
   }
   private syncLanguageButton() {
     this.options.onTracks?.({ audio: this.hls?.audioTracks.length ?? this.nativeAudio?.length ?? 0, subtitles: this.hls?.subtitleTracks.length ?? (this.media.tagName === 'MOVI-PLAYER' ? ((this.media as MoviElement).player?.getSubtitleTracks().length ?? 0) + (this.media as MoviElement).getSubtitleLangs().length : this.video.textTracks?.length ?? 0) });
-    this.el('.sp-language').hidden = this.el('.sp-audio-wrap').hidden && this.el('.sp-subtitle-wrap').hidden;
+    this.el<HTMLButtonElement>('.sp-language').hidden = false;
+    this.el<HTMLButtonElement>('.sp-language').disabled = this.el('.sp-audio-wrap').hidden && this.el('.sp-subtitle-wrap').hidden;
   }
   private setThumbnails(thumbnails: Thumbnail[]) {
     this.thumbnails = thumbnails.filter(t => Number.isFinite(t.time) && t.time >= 0).sort((a, b) => a.time - b.time);
@@ -427,7 +452,7 @@ export class SatoruPlayer {
   }
   private key(event: KeyboardEvent) {
     if (this.navigate(event)) return;
-    if (event.key === 'Escape') { this.closePanels(); this.el('.sp-play').focus(); }
+    if (event.key === 'Escape') { this.closePanels(); this.focusPrimary(); }
     if ((event.target as HTMLElement).closest('input, select, button') || event.altKey || event.ctrlKey || event.metaKey) return;
     switch (event.key.toLowerCase()) {
       case ' ': case 'enter': event.preventDefault(); void this.toggle(); break;
