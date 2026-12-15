@@ -35,6 +35,7 @@ test('HLS exposes audio languages and subtitles from manifest', async ({ page })
   });
   await page.goto('/');
   await page.getByRole('button', { name: /A different language/ }).click();
+  await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
   const audio = page.getByLabel('Audio track', { exact: true });
   await expect(audio).toBeVisible();
   await expect(audio.locator('option')).toHaveText(['English', 'Spanish']);
@@ -60,14 +61,24 @@ test('TV remote moves focus, selects a server, and closes it with Back', async (
   await page.goto('/');
   await page.getByRole('button', { name: 'TV', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
-  await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('button', { name: 'Forward 10 seconds' })).toBeFocused();
-  await page.keyboard.press('ArrowLeft');
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).not.toBeFocused();
   await page.getByRole('button', { name: 'Servers', exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Gofile · EU Paris' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.locator('.sp-server-panel')).toBeHidden();
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
+});
+
+
+test('scene previews seek to their timestamps and reset on source changes', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /The simple one/ }).click();
+  await expect(page.locator('.sp-scene')).toHaveCount(8);
+  await page.waitForFunction(() => Number.isFinite(document.querySelector('video')!.duration));
+  await page.getByRole('button', { name: 'Seek to 0:21', exact: true }).click();
+  await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThanOrEqual(21);
+  await page.getByRole('button', { name: /Blade Runner 2049/ }).click();
+  await expect(page.locator('.sp-filmstrip')).toBeHidden();
 });

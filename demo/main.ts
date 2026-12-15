@@ -3,7 +3,7 @@ import './style.css';
 
 const samples: Record<string, Source> = {
   movie: { src: 'https://cold-eu-par-2.gofile.io/download/direct/8c6585ca-ec63-4d76-bf28-b6e2b4bc2fc8/335984%20-%20Blade%20Runner%202049%20(2017).BDrip%201080p%20(Spanish-English%2BSubs).mkv?inline=true', title: 'Blade Runner 2049', metadata: ['2017', 'MKV', 'H.264 / AAC'] },
-  mp4: { src: 'https://media.w3.org/2010/05/sintel/trailer.mp4', title: 'Sintel · Trailer', type: 'mp4' },
+  mp4: { src: 'https://media.w3.org/2010/05/sintel/trailer.mp4', title: 'Sintel · Trailer', type: 'mp4', thumbnails: Array.from({ length: 8 }, (_, i) => ({ time: i * 7, src: `/previews/sintel-${String(i + 1).padStart(2, '0')}.jpg` })) },
   hls: { src: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8', title: 'Big Buck Bunny · Adaptive stream', type: 'hls' },
   audio: { src: 'https://storage.googleapis.com/shaka-demo-assets/angel-one-hls/hls.m3u8', title: 'Angel One · Multi-language stream', type: 'hls' }
 };
