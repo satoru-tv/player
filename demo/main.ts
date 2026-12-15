@@ -18,7 +18,11 @@ document.querySelector('#app')!.innerHTML = `
   <section class="details"><div class="detail"><span class="detail-number">01</span><h2>Less, until you need more.</h2><p>One track? Just press play. More languages or qualities? Their controls appear automatically.</p></div><div class="detail"><span class="detail-number">02</span><h2>Small by design.</h2><p>Direct files use native playback. The HLS engine loads only when an HLS source needs it.</p></div><div class="detail"><span class="detail-number">03</span><h2>Make yourself comfortable.</h2><p><kbd>Space</kbd> play / pause <span class="shortcut-gap"><kbd>←</kbd> <kbd>→</kbd> seek 10s</span><br><kbd>F</kbd> fullscreen <span class="shortcut-gap"><kbd>M</kbd> mute</span></p></div></section>
   <footer><span class="brand-mini">satoru / player</span><span>A private library. An open canvas.</span><span>WEB PLAYER · EARLY PREVIEW</span></footer>
 </main>`;
-const player = new SatoruPlayer(document.querySelector('#player')!, { onError: () => { document.querySelector('#source-status')!.textContent = 'Source needs attention'; } });
+const player = new SatoruPlayer(document.querySelector('#player')!, {
+  servers: [{ label: 'Gofile · EU Paris', source: samples.movie }],
+  onBack: () => { document.querySelector<HTMLButtonElement>('[data-view=wide]')!.click(); },
+  onFavorite: favorite => { localStorage.setItem('satoru-watchlist', String(favorite)); },
+  onError: () => { document.querySelector('#source-status')!.textContent = 'Source needs attention'; } });
 const urlInput = document.querySelector<HTMLTextAreaElement>('#source-url')!;
 const format = document.querySelector<HTMLSelectElement>('#source-type')!;
 async function load(source: Source) {
@@ -39,8 +43,12 @@ document.querySelectorAll<HTMLButtonElement>('[data-view]').forEach(button => bu
   document.querySelectorAll('[data-view]').forEach(el => { el.classList.remove('active'); el.setAttribute('aria-pressed', 'false'); });
   button.classList.add('active'); button.setAttribute('aria-pressed', 'true');
   document.querySelector('#preview-frame')!.className = button.dataset.view!;
-  document.querySelector('#viewport-note')!.textContent = button.dataset.view === 'tv' ? 'Focus player · Arrows to seek · Enter to play' : button.dataset.view === 'phone' ? 'Phone width · Web preview' : 'Responsive preview';
+  document.body.classList.toggle('tv-preview', button.dataset.view === 'tv');
+  player.setTVMode(button.dataset.view === 'tv');
+  if (button.dataset.view === 'tv') document.querySelector<HTMLElement>('.sp-play')!.focus();
+  document.querySelector('#viewport-note')!.textContent = button.dataset.view === 'tv' ? 'Remote: arrows to navigate · OK to select · Back to close' : button.dataset.view === 'phone' ? 'Phone width · Web preview' : 'Responsive preview';
 }));
+if (matchMedia('(min-width: 900px)').matches) document.querySelector<HTMLButtonElement>('[data-view=tv]')!.click();
 urlInput.value = samples.movie.src;
 void load(samples.movie);
 window.addEventListener('pagehide', () => player.destroy());

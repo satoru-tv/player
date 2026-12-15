@@ -49,9 +49,9 @@ player.destroy();
 - Native HLS fallback may not expose manual quality selection. Codecs, DRM, and native platform limitations still apply. DRM, DASH, downloads, casting, native TV apps, and a content catalog are not implemented.
 - Finite videos support seeking. Live streams can play, but DVR seeking is not implemented.
 - HTTP(S) URLs must be accessible to the browser. Use HTTPS from HTTPS deployments. HLS manifests, segments, keys, and WebVTT files need correct CORS headers. No proxy or credentials are stored by the demo.
-- Phone and TV buttons preview web layouts; they do not emulate device codecs or certify TV hardware. White overlay controls use a settings panel for quality and speed; optional `onBack` displays a back button. Keyboard: focus the player, Space/Enter to toggle, arrows to seek/change volume, F fullscreen, M mute. Native controls retain standard keyboard behavior.
+- Phone and TV buttons preview web layouts; they do not emulate device codecs or certify TV hardware. White overlay controls put audio, subtitles, and quality along the bottom, with playback speed in settings; optional `onBack` displays a back button. Pass `tv: true` or call `setTVMode(true)` to enable spatial remote navigation. In TV mode, arrows move focus; on sliders, left/right adjusts the value; on track selectors, up/down selects an option. Enter activates buttons and Back/Escape closes panels. Outside TV mode: focus the player, Space/Enter to toggle, arrows to seek/change volume, F fullscreen, M mute. Native controls retain standard keyboard behavior.
 
-Current production build: library JS about 4.4 kB gzip, CSS about 1.7 kB gzip, plus separately loaded hls.js about 187 kB gzip when HLS is used. App builds include hls.js as its own lazy chunk; consumers need a bundler that preserves dynamic imports for the same behavior.
+Current production build: library JS about 5.6 kB gzip, CSS about 2.2 kB gzip, plus separately loaded hls.js about 187 kB gzip when HLS is used. App builds include hls.js as its own lazy chunk; consumers need a bundler that preserves dynamic imports for the same behavior.
 
 ## Test
 
@@ -72,3 +72,7 @@ Tests verify direct-file engine loading, HLS quality/audio/subtitle discovery wi
 4. GitHub pushes will trigger deployments after the integration is configured. Enable deployment protection if this test app should be private: a private GitHub repository alone does not make the deployed website private.
 
 The demo references third-party public samples from W3C, Shaka, and Mux. Availability and CORS policies can change. Never paste private service API keys into the URL field or client code. Signed video URLs are visible to the browser by design.
+
+### TV interface
+
+The center skip controls seek backward/forward 10 seconds. `servers: [{ label, source }]` supplies actual playback alternatives for the top-right Servers panel. Optional `onFavorite` receives watchlist toggles; the host app owns persistence. Casting is not implemented. The demo uses the server icon in the top-right position rather than displaying an inactive cast control. TV behavior is browser-tested with keyboard events, not certified on TV hardware.

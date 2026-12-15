@@ -19,7 +19,6 @@ test('HLS discovers multiple qualities and resets controls for MP4', async ({ pa
   });
   await page.goto('/');
   await page.getByRole('button', { name: /Go with the flow/ }).click();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const quality = page.getByLabel('Quality', { exact: true });
   await expect(quality).toBeVisible();
   await expect(quality.locator('option')).toHaveText(['Auto', '360p', '720p']);
@@ -53,4 +52,22 @@ test('mobile layout fits and invalid URLs are rejected', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('HTTP or HTTPS');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
+});
+
+
+test('TV remote moves focus, selects a server, and closes it with Back', async ({ page }) => {
+  await page.route('**/download/direct/**', route => route.abort());
+  await page.goto('/');
+  await page.getByRole('button', { name: 'TV', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('button', { name: 'Forward 10 seconds' })).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
+  await page.getByRole('button', { name: 'Servers', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Gofile · EU Paris' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.sp-server-panel')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
 });
