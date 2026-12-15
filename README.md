@@ -30,7 +30,7 @@ await player.configure(config); // parsed JSON object
 // player.destroy(); // on unmount
 ```
 
-`configure` validates before replacing the active source. The demo exposes an editable JSON field and applies changes to the same player instance.
+`configure` validates before replacing the active source. The page loads exactly one configuration from `public/config/player.json` (Blade Runner 2049). There are no example/source preset selectors. The editable JSON field applies changes to the same player instance. Set `watchlist: false` to hide the optional list control. Servers come only from the JSON server list.
 
 ```json
 {
@@ -75,7 +75,7 @@ Episode buttons sit directly above the frame strip inside the bottom control gro
 
 Embedded and external subtitles can be selected from the same menu. Standard WebVTT timestamps with and without hours are normalized for Movi 0.4.1.
 
-For external subtitles on direct files, add `source.subtitles: [{ "src": "https://your-cdn.example/en.vtt", "label": "English", "language": "en" }]`. Embedded tracks do not need to be listed in JSON: the engine detects them in the media. The combined language/subtitle panel and quality panel use real track options. A single quality hides its selector; the language menu shows the actual audio tracks, including a single track. No subtitles hides their section.
+For external subtitles on direct files, add `source.subtitles: [{ "src": "https://your-cdn.example/en.vtt", "label": "English", "language": "en" }]`. Embedded tracks do not need to be listed in JSON: the engine detects them in the media. The combined language/subtitle panel and quality panel use real track options. The quality control stays visible but disabled when the source has no quality ladder; the language menu shows the actual audio tracks, including a single track. No subtitles hides their section.
 
 ## WebVTT thumbnails and sprites
 
@@ -122,7 +122,7 @@ The supplied Gofile Blade Runner URL was separately tested in Chromium: playback
 
 ## Demo assets
 
-The complete JSON example uses three 14-second test clips derived from the publicly available Sintel trailer (© Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), [Sintel](https://durian.blender.org/)). Clips retain the trailer's original English audio; a second, explicitly labeled ES test track contains a generated tone, not Spanish dubbing. Embedded ES/EN captions contain demonstration text rather than a transcript. The logo and thumbnail/VTT assets demonstrate configuration fields; they are not assets for the Gofile movie.
+The automated integration-test fixture uses three 14-second test clips derived from the publicly available Sintel trailer (© Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), [Sintel](https://durian.blender.org/)). Clips retain the trailer's original English audio; a second, explicitly labeled ES test track contains a generated tone, not Spanish dubbing. Embedded ES/EN captions contain demonstration text rather than a transcript. The test logo and thumbnail/VTT assets exercise configuration fields; they are not loaded by the public movie configuration.
 
 ## Vercel
 

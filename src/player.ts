@@ -194,6 +194,7 @@ export class SatoruPlayer {
     const config = parseConfig(value); this.config = config; this.episodeIndex = config.series?.index ?? config.episodeIndex ?? 0;
     if (config.tv !== undefined) this.setTVMode(config.tv);
     this.options.servers = config.servers || [];
+    this.el('.sp-favorite').hidden = config.watchlist === false || !this.options.onFavorite;
     const list = this.el('.sp-server-list'); list.replaceChildren();
     for (const server of config.servers || []) {
       const button = document.createElement('button'); button.textContent = server.label;
@@ -242,7 +243,9 @@ export class SatoruPlayer {
     this.el<HTMLSelectElement>('.sp-speed').value = '1';
     this.el<HTMLButtonElement>('.sp-language').hidden = false;
     this.el<HTMLButtonElement>('.sp-language').disabled = true;
-    for (const name of ['audio', 'quality', 'subtitle']) this.el(`.sp-${name}-wrap`).hidden = true;
+    for (const name of ['audio', 'subtitle']) this.el(`.sp-${name}-wrap`).hidden = true;
+    this.el<HTMLButtonElement>('.sp-quality-wrap').hidden = false;
+    this.el<HTMLButtonElement>('.sp-quality-wrap').disabled = true;
     this.root.classList.remove('sp-loaded');
     this.message('');
     let url: URL;
@@ -383,7 +386,9 @@ export class SatoruPlayer {
   }
   private syncQuality() {
     const levels = this.hls?.levels || [];
-    this.el('.sp-quality-wrap').hidden = levels.length < 2;
+    this.el<HTMLButtonElement>('.sp-quality-wrap').hidden = false;
+    this.el<HTMLButtonElement>('.sp-quality-wrap').disabled = levels.length < 2;
+    this.el('.sp-quality-wrap').title = levels.length < 2 ? 'Esta fuente no ofrece variantes de calidad' : 'Seleccionar calidad';
     this.select('.sp-quality', [{ value: -1, label: 'Auto' }, ...levels.map((level, i) => ({ value: i, label: level.height ? `${level.height}p` : `${Math.round(level.bitrate / 1000)} kbps` }))], this.hls?.autoLevelEnabled ? -1 : this.hls?.currentLevel ?? -1);
   }
   private syncAudio() {

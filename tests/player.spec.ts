@@ -1,12 +1,16 @@
 import { test, expect, type Page } from '@playwright/test';
 
+const clips = [1, 2, 3].map(i => ({ src: `/media/clip-${i}.mkv`, type: 'mkv', title: `Clip ${i}`, ...(i === 2 ? { thumbnailVtt: '/previews/episode.vtt' } : {}) }));
+const fixture = { kind: 'series', tv: true, source: clips[1], servers: [{ label: 'Principal · demo local', source: clips[1] }], series: { episodes: clips, index: 1 } };
+async function open(page: Page) { await page.route('**/config/player.json', route => route.fulfill({ json: fixture })); await page.goto('/'); }
+
 async function apply(page: Page, config: unknown) {
   await page.locator('#config-json').fill(JSON.stringify(config));
   await page.getByRole('button', { name: 'Aplicar configuración', exact: true }).click();
 }
 
 test('Movi discovers embedded MKV tracks, switches them, and plays subtitles', async ({ page }) => {
-  await page.goto('/');
+  await open(page);
   const media = page.locator('movi-player');
   await expect(page.locator('#track-info')).toHaveText('Detectados: 2 audios · 2 subtítulos', { timeout: 30000 });
   await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
@@ -23,7 +27,7 @@ test('Movi discovers embedded MKV tracks, switches them, and plays subtitles', a
 });
 
 test('episode buttons load real neighboring sources and respect playlist boundaries', async ({ page }) => {
-  await page.goto('/');
+  await open(page);
   await expect(page.locator('movi-player')).toHaveAttribute('src', /\/media\/clip-2\.mkv$/, { timeout: 30000 });
   await page.getByRole('button', { name: 'Previous episode', exact: true }).click();
   await expect(page.locator('movi-player')).toHaveAttribute('src', /\/media\/clip-1\.mkv$/);
@@ -33,7 +37,7 @@ test('episode buttons load real neighboring sources and respect playlist boundar
 });
 
 test('WebVTT storyboard resolves relative images and supports seek and sprites', async ({ page }) => {
-  await page.goto('/');
+  await open(page);
   await expect(page.locator('.sp-scene')).toHaveCount(8, { timeout: 30000 });
   await expect(page.locator('.sp-scene img').first()).toHaveAttribute('src', /previews\/episode-01.jpg/);
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState)).toBeGreaterThanOrEqual(2);
@@ -47,7 +51,7 @@ test('WebVTT storyboard resolves relative images and supports seek and sprites',
 });
 
 test('remote navigation moves focus, selects a server, and Back closes the panel', async ({ page }) => {
-  await page.goto('/');
+  await open(page);
   await expect(page.locator('.sp-spinner')).toBeHidden({ timeout: 30000 });
   await page.getByRole('button', { name: 'Play', exact: true }).focus();
   await page.keyboard.press('ArrowRight');
@@ -61,7 +65,7 @@ test('remote navigation moves focus, selects a server, and Back closes the panel
 });
 
 test('invalid JSON is rejected without replacing the current source', async ({ page }) => {
-  await page.goto('/');
+  await open(page);
   await expect(page.locator('movi-player')).toHaveAttribute('src', /\/media\/clip-2\.mkv$/, { timeout: 30000 });
   await apply(page, { source: { src: 'javascript:alert(1)' } });
   await expect(page.getByRole('alert')).toContainText('HTTP(S)');
@@ -73,7 +77,7 @@ test('invalid JSON is rejected without replacing the current source', async ({ p
 
 test('HLS detects quality choices and keeps the same public control surface', async ({ page }) => {
   await page.route('https://test-streams.mux.dev/**', route => route.fulfill({ contentType: 'application/vnd.apple.mpegurl', body: route.request().url().endsWith('x36xhzz.m3u8') ? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nhigh.m3u8\n' : '#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-ENDLIST\n' }));
-  await page.goto('/'); await page.locator('#example').selectOption('hls');
+  await open(page); await apply(page, { kind: 'movie', source: { src: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8', type: 'hls' } });
   await page.getByRole('button', { name: 'Quality', exact: true }).click();
   await page.getByRole('radio', { name: '360p', exact: true }).click();
   await expect(page.getByRole('radio', { name: '360p', exact: true })).toHaveAttribute('aria-checked', 'true');
@@ -82,7 +86,7 @@ test('HLS detects quality choices and keeps the same public control surface', as
 
 test('phone layout fits the viewport and exposes the JSON editor', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await open(page);
   await expect(page.locator('#track-info')).toHaveText('Detectados: 2 audios · 2 subtítulos', { timeout: 30000 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
@@ -93,12 +97,12 @@ test('phone layout fits the viewport and exposes the JSON editor', async ({ page
 
 
 test('one-track files hide selectors and JSON can add an external subtitle', async ({ page }) => {
-  await page.goto('/');
+  await open(page);
   await apply(page, { source: { src: '/media/single.mp4' }, tv: true });
   await expect(page.locator('#track-info')).toHaveText('Detectados: 1 audios · 0 subtítulos', { timeout: 30000 });
   await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeDisabled();
   await apply(page, { source: { src: '/media/single.mp4', subtitles: [{ src: '/media/es.vtt', label: 'Español externo', language: 'es' }] }, tv: true });
   await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
   await page.locator('.sp-subtitles-list').getByRole('radio', { name: /Español externo/ }).click();
@@ -112,7 +116,7 @@ test('loading uses only a spinner and episode links remain usable next to the st
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/clip-2.mkv', async route => { await gate; await route.continue().catch(() => {}); });
-  await page.goto('/');
+  await open(page);
   await expect(page.locator('.sp-spinner')).toBeVisible({ timeout: 30000 });
   await expect(page.locator('.sp-message')).toBeEmpty();
   await expect(page.getByRole('button', { name: 'Previous episode', exact: true })).toBeVisible();
@@ -129,7 +133,7 @@ test('loading uses only a spinner and episode links remain usable next to the st
 });
 
 test('movie JSON omits series and VTT; linked episode JSON loads supplied URLs', async ({ page }) => {
-  await page.goto('/');
+  await open(page);
   await apply(page, { kind: 'movie', source: { src: '/media/clip-1.mkv' }, tv: true });
   await expect(page.locator('.sp-episode-row')).toBeHidden();
   await expect(page.locator('.sp-filmstrip')).toBeHidden();
@@ -143,4 +147,18 @@ test('movie JSON omits series and VTT; linked episode JSON loads supplied URLs',
   await expect(page.locator('movi-player')).toHaveAttribute('src', /clip-1\.mkv$/);
   await apply(page, { kind: 'movie', source: { src: '/media/clip-1.mkv' }, series: { next: { src: '/media/clip-2.mkv' } } });
   await expect(page.getByRole('alert')).toContainText('Una película');
+});
+
+
+test('public page has one JSON and Blade Runner, without example selectors', async ({ page }) => {
+  await page.route('https://cold-eu-par-2.gofile.io/**', route => route.abort());
+  await page.goto('/');
+  await expect(page.locator('#config-json')).toHaveValue(/Blade Runner 2049/);
+  await expect(page.locator('.satoru-player')).toHaveCount(1);
+  await expect(page.locator('#example')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Servers', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add to watchlist', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeVisible();
+  await expect(page.locator('.sp-episode-row')).toBeHidden();
 });

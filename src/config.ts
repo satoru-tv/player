@@ -8,6 +8,7 @@ export interface PlayerConfig {
   episodes?: Source[];
   episodeIndex?: number;
   tv?: boolean;
+  watchlist?: boolean;
 }
 
 function record(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
@@ -55,6 +56,7 @@ export function parseConfig(value: unknown): PlayerConfig {
     if (value.series.index !== undefined && (!Number.isInteger(value.series.index) || Number(value.series.index) < 0 || !Array.isArray(value.series.episodes) || Number(value.series.index) >= value.series.episodes.length)) throw new Error('series.index no corresponde a un episodio.');
     if (value.series.episodes !== undefined && (value.series.previous !== undefined || value.series.next !== undefined)) throw new Error('Usa una lista de episodios o enlaces previous/next, no ambos.');
   }
+  if (value.watchlist !== undefined && typeof value.watchlist !== 'boolean') throw new Error('watchlist debe ser true o false.');
   if (value.tv !== undefined && typeof value.tv !== 'boolean') throw new Error('tv debe ser true o false.');
   if (value.servers !== undefined) {
     if (!Array.isArray(value.servers)) throw new Error('servers debe ser una lista.');

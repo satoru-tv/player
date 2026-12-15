@@ -1,0 +1,30 @@
+{
+  "kind": "movie",
+  "tv": true,
+  "watchlist": true,
+  "source": {
+    "src": "https://cold-eu-par-2.gofile.io/download/direct/8c6585ca-ec63-4d76-bf28-b6e2b4bc2fc8/335984%20-%20Blade%20Runner%202049%20(2017).BDrip%201080p%20(Spanish-English%2BSubs).mkv?inline=true",
+    "type": "mkv",
+    "title": "Blade Runner 2049",
+    "metadata": [
+      "2017",
+      "1080p",
+      "MKV"
+    ]
+  },
+  "servers": [
+    {
+      "label": "Principal",
+      "source": {
+        "src": "https://cold-eu-par-2.gofile.io/download/direct/8c6585ca-ec63-4d76-bf28-b6e2b4bc2fc8/335984%20-%20Blade%20Runner%202049%20(2017).BDrip%201080p%20(Spanish-English%2BSubs).mkv?inline=true",
+        "type": "mkv",
+        "title": "Blade Runner 2049",
+        "metadata": [
+          "2017",
+          "1080p",
+          "MKV"
+        ]
+      }
+    }
+  ]
+}
