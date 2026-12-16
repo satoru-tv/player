@@ -531,3 +531,44 @@ test('worker thumbnails decode concurrently with rendered video and a bar click 
   const frames = await page.locator('movi-player').evaluate((v: any) => v.player.getRenderHealth().framesPresented);
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.player.getRenderHealth().framesPresented)).toBeGreaterThan(frames + 4);
 });
+
+
+test('timeline preview stays under the mouse while crossing up into its frame, then returns to playback', async ({ page }) => {
+  await open(page, true);
+  const bar = page.locator('.sp-seek'), strip = page.locator('.sp-filmstrip');
+  const bounds = (await bar.boundingBox())!, pointerX = bounds.x + bounds.width * .75;
+  await page.mouse.move(pointerX, bounds.y + bounds.height / 2);
+  const selected = page.locator('.sp-scene-preview');
+  await expect(selected).toHaveCount(1);
+  const target = await selected.getAttribute('data-time');
+  const frame = (await selected.boundingBox())!;
+  expect(Math.abs(frame.x + frame.width / 2 - pointerX)).toBeLessThan(5);
+  const arrowX = await selected.evaluate(el => { const rect = el.getBoundingClientRect(), arrow = getComputedStyle(el, '::after'); return rect.left + parseFloat(arrow.left); });
+  expect(Math.abs(arrowX - pointerX)).toBeLessThan(5);
+  const film = (await strip.boundingBox())!;
+  await page.mouse.move(pointerX, (film.y + film.height + bounds.y) / 2);
+  await page.waitForTimeout(240);
+  await expect(selected).toHaveAttribute('data-time', target!);
+  await page.mouse.move(pointerX, frame.y + frame.height / 2, { steps: 5 });
+  await page.waitForTimeout(240);
+  await expect(selected).toHaveAttribute('data-time', target!);
+  expect(await page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBe(0);
+  await page.screenshot({ path: 'test-results/pinned-mouse-preview.png' });
+  const root = (await page.locator('.satoru-player').boundingBox())!;
+  await page.mouse.move(root.x + 20, root.y + 20);
+  await expect(page.locator('.satoru-player')).not.toHaveClass(/sp-pointer-preview/);
+  await expect(page.locator('.sp-scene-preview')).toHaveCount(0);
+  await expect(page.locator('.sp-scene-current')).toHaveAttribute('data-time', '0');
+});
+
+
+test('a stationary pointer preview keeps playing controls visible until leaving the preview area', async ({ page }) => {
+  await ready(page);
+  await page.locator('.sp-play').click();
+  await page.locator('.sp-seek').hover();
+  await page.waitForTimeout(3300);
+  await expect(page.locator('.satoru-player')).not.toHaveClass(/sp-controls-hidden/);
+  await expect(page.locator('.satoru-player')).toHaveClass(/sp-pointer-preview/);
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.satoru-player')).not.toHaveClass(/sp-pointer-preview/);
+});

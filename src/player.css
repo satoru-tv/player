@@ -38,3 +38,9 @@
 
 .satoru-player.sp-tv:not(.sp-compact) .sp-top .sp-circle{width:42px;height:42px;min-width:42px}
 .satoru-player.sp-tv:not(.sp-compact) .sp-top .sp-circle svg{width:20px;height:20px}
+
+/* Keep the pointed frame over the timeline cursor; freeze that layout while
+   crossing the gap into the filmstrip. Playback's progress thumb stays put. */
+.satoru-player.sp-pointer-preview .sp-filmstrip{overflow-x:clip;overflow-y:visible}
+.satoru-player.sp-pointer-preview .sp-scene{translate:var(--sp-preview-shift,0px) 0}
+.satoru-player.sp-pointer-preview .sp-scene.sp-scene-preview:after{left:var(--sp-preview-arrow,50%);transform:translateX(-50%)}

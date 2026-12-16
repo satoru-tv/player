@@ -158,3 +158,5 @@ Scene frames preload normally but the filmstrip stays hidden until the first act
 
 
 Generated file previews now run concurrently with playback on a lazy Web Worker using its own byte-range reader, FFmpeg context and software decoder. They never call the playing engine’s preview API, share its demuxer or occupy a second hardware VideoDecoder. One visible-window job runs at a time; worker timeout/source change/destroy terminates its independent requests and work. HLS uses the separate preview video reader. Main Play and seek do not await preview generation. Cached and advertised image tracks retain the same bounded window/cache behavior.
+
+Desktop timeline hover pins the requested time window and aligns the selected preview/arrow above the pointer (clamped at the filmstrip edges). The gap between the bar and frames is part of the hover area: moving upward keeps the same time window and frame layout, including while generated images arrive. Leaving that whole area releases the preview after a short grace period and restores the playback window without seeking. Keyboard navigation releases mouse positioning and retains its regular frame focus behavior.
