@@ -21,3 +21,10 @@
 .satoru-player.sp-compact .sp-metadata>span{min-height:18px;padding:2px 5px;font-size:9px;border-radius:4px}
 .satoru-player>.sp-poster{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;z-index:1}
 .sp-before-play .sp-spinner{display:none}.sp-before-play.sp-loading .sp-play{visibility:visible}
+
+/* Remote selection fills the existing control; frames retain their preview border. */
+.satoru-player button:not(.sp-scene):focus-visible,.satoru-player .sp-pill:focus-within{outline:none;outline-offset:0;box-shadow:none;transform:none;background:#fff;color:#111;border-color:transparent;filter:none}
+.satoru-player button:not(.sp-scene):focus-visible svg{color:inherit}
+.satoru-player .sp-seek{position:relative;cursor:default;pointer-events:auto;outline:none;border:0;box-shadow:none}
+.satoru-player .sp-seek:after{content:'';position:absolute;left:var(--sp-progress);top:50%;width:18px;height:18px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);pointer-events:none}
+.satoru-player.sp-compact .sp-seek:after{width:12px;height:12px}

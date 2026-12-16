@@ -138,7 +138,7 @@ export class SatoruPlayer {
         <div class="sp-filmstrip" aria-label="Scene previews" hidden></div>
         <div class="sp-row">
           <span class="sp-current">0:00</span>
-          <input class="sp-seek" aria-label="Seek" type="range" min="0" max="100" value="0" step="0.1" disabled>
+          <div class="sp-seek" role="progressbar" aria-label="Playback progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
           <span class="sp-duration">0:00</span>
         </div>
         <div class="sp-bottom">
@@ -188,14 +188,6 @@ export class SatoruPlayer {
     });
     listen(this.el('.sp-mute'), 'click', () => { this.video.muted = !this.video.muted; });
     listen(this.el('.sp-volume'), 'input', e => { this.video.volume = Number((e.target as HTMLInputElement).value); this.video.muted = false; });
-    listen(this.el('.sp-seek'), 'input', e => {
-      if (!Number.isFinite(this.video.duration)) return;
-      const target = Number((e.target as HTMLInputElement).value) / 100 * this.video.duration;
-      if (this.pointerType === 'touch' && this.draggingControl) {
-        this.pendingTouchSeek = target; this.previewAnchor = target; this.highlightedTime = target;
-        this.el('.sp-current').textContent = time(target); this.syncPreviewHighlight(); this.render(); this.refreshAutomatic(target);
-      } else this.video.currentTime = target;
-    });
     listen(this.el('.sp-speed'), 'change', e => { this.video.playbackRate = Number((e.target as HTMLSelectElement).value); });
     listen(this.el('.sp-fullscreen'), 'click', () => void this.fullscreen());
     listen(this.el('.sp-quality'), 'change', e => { if (this.hls) this.hls.currentLevel = Number((e.target as HTMLSelectElement).value); });
@@ -258,6 +250,7 @@ export class SatoruPlayer {
     this.viewportObserver = new IntersectionObserver(([entry]) => { this.visibleInViewport = entry.isIntersecting; this.refreshAutomatic(); });
     this.viewportObserver.observe(this.root);
     listen(document, 'visibilitychange', () => this.refreshAutomatic());
+    listen(this.el('.sp-seek'), 'click', e => e.stopPropagation());
     listen(this.el('.sp-seek'), 'pointermove', event => { const seek = this.el('.sp-seek'), rect = seek.getBoundingClientRect(); const time = Math.max(0, Math.min(1, ((event as PointerEvent).clientX - rect.left) / rect.width)) * this.video.duration; if (!Number.isFinite(time)) return; this.previewAnchor = time; this.highlightedTime = time; this.syncPreviewHighlight(); this.refreshAutomatic(time); });
     listen(this.el('.sp-seek'), 'pointerleave', () => { if (!this.draggingControl) { this.previewAnchor = undefined; this.highlightedTime = undefined; this.syncPreviewHighlight(); this.refreshAutomatic(); } });
     if (options.source) void this.load(options.source);
@@ -535,6 +528,10 @@ export class SatoruPlayer {
       const episode = this.el(event.key === 'ArrowLeft' ? '.sp-previous' : '.sp-next');
       if (targets.includes(episode)) { episode.focus(); return true; }
     }
+    if (panel === this.root && event.key === 'ArrowUp' && active.closest('.sp-bottom')) {
+      const frame = this.root.querySelector<HTMLElement>('.sp-scene-preview') || this.root.querySelector<HTMLElement>('.sp-scene-current') || this.root.querySelector<HTMLElement>('.sp-scene');
+      if (frame && targets.includes(frame)) { frame.focus(); return true; }
+    }
     const rect = active.getBoundingClientRect(), x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
     const horizontal = ['ArrowLeft', 'ArrowRight'].includes(event.key), sign = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
     const ranked = targets.filter(el => el !== active).map(el => {
@@ -648,8 +645,10 @@ export class SatoruPlayer {
     }
     this.el('.sp-current').textContent = time(this.pendingTouchSeek ?? v.currentTime);
     this.el('.sp-duration').textContent = time(v.duration || 0);
-    const seek = this.el<HTMLInputElement>('.sp-seek'); seek.disabled = !Number.isFinite(v.duration) || !v.duration; seek.value = seek.disabled ? '0' : String((this.pendingTouchSeek ?? v.currentTime) / v.duration * 100);
-    seek.style.setProperty('--sp-progress', `${seek.value}%`);
+    const seek = this.el('.sp-seek');
+    const progress = Number.isFinite(v.duration) && v.duration > 0 ? Math.max(0, Math.min(100, v.currentTime / v.duration * 100)) : 0;
+    seek.setAttribute('aria-valuenow', String(Math.round(progress)));
+    seek.style.setProperty('--sp-progress', `${progress}%`);
     this.el<HTMLInputElement>('.sp-volume').value = String(v.muted ? 0 : v.volume);
     const mute = this.el('.sp-mute'), silent = v.muted || v.volume === 0;
     if (mute.dataset.silent !== String(silent)) { mute.dataset.silent = String(silent); mute.innerHTML = icon(silent ? 'mute' : 'volume'); }

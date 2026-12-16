@@ -360,22 +360,21 @@ test('TV arrows preview a focused frame and OK commits the seek', async ({ page 
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThanOrEqual(1.7);
 });
 
-test('Android-style touch dragging previews first and seeks only on release', async ({ browser }) => {
-  const context = await browser.newContext({ baseURL: 'http://127.0.0.1:3000', hasTouch: true, viewport: { width: 390, height: 844 } });
-  const page = await context.newPage(); await ready(page);
-  const session = await context.newCDPSession(page);
-  const seek = page.getByRole('slider', { name: 'Seek', exact: true });
-  const box = (await seek.boundingBox())!;
-  const point = (fraction: number) => ({ x: box.x + box.width * fraction, y: box.y + box.height / 2, id: 1 });
-  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(.2)] });
-  await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(.65)] });
-  expect(await page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBe(0);
+test('progress only previews on mouse hover and remote navigation skips it', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('.sp-scene')).toHaveCount(8);
+  const bar = page.getByRole('progressbar', { name: 'Playback progress' });
+  await bar.hover();
   await expect(page.locator('.sp-scene-preview')).toHaveCount(1);
-  await expect(page.locator('.satoru-player')).toHaveAttribute('data-interaction', 'touch');
-  await page.screenshot({ path: 'test-results/refined-touch-preview.png' });
-  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThan(6);
-  await context.close();
+  await expect(bar).not.toHaveAttribute('tabindex', '0');
+  await bar.click();
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBe(0);
+  await page.locator('.sp-language').focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('.sp-scene:focus')).toHaveCount(1);
+  await page.locator('.sp-language').focus();
+  const style = await page.locator('.sp-language').evaluate(el => { const s = getComputedStyle(el); return { background: s.backgroundColor, color: s.color, outline: s.outlineStyle, shadow: s.boxShadow, transform: s.transform }; });
+  expect(style).toEqual({background:'rgb(255, 255, 255)',color:'rgb(17, 17, 17)',outline:'none',shadow:'none',transform:'none'});
 });
 
 test('quality button hides for single-rendition HLS and appears only for real alternatives', async ({ page }) => {
