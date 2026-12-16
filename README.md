@@ -71,7 +71,7 @@ Use `kind: "movie"` for films; episode navigation is rejected on movies. For a s
 
 Alternatively use `series: { episodes: Source[], index: 1 }`. The indexed episode becomes the active source. Do not combine a queue with previous/next links. Missing neighbors hide their buttons. With explicit links, navigating creates a return link to the episode you came from; for a longer sequence, supply the full episode queue or update the JSON from your app. Legacy top-level `episodes`/`episodeIndex` remain supported but cannot be mixed with `series`.
 
-Episode buttons sit directly above the frame strip inside the bottom control group, independently of loading/error overlays. No VTT or explicit thumbnail array means no frame strip; an inaccessible/invalid VTT does not enable one. Loading and transient timeout hints use only a spinner, with no connection-check text. The language/subtitle button stays at bottom-left, disabled while no tracks are known, and offers a single discovered audio track as well as multi-track sources. `servers` is an alternative source list, not a list of separate player instances.
+Episode buttons sit directly above the frame strip inside the bottom control group, independently of loading/error overlays. Without an explicit VTT/thumbnail array, automatic previews are enabled. Existing HLS image tracks or chapter images exposed by the engine are preferred; otherwise only the visible time window is decoded. An inaccessible/invalid VTT falls back to automatic previews. Loading and transient timeout hints use only a spinner, with no connection-check text. The language/subtitle button stays at bottom-left, disabled while no tracks are known, and offers a single discovered audio track as well as multi-track sources. `servers` is an alternative source list, not a list of separate player instances.
 
 Embedded and external subtitles can be selected from the same menu. Standard WebVTT timestamps with and without hours are normalized for Movi 0.4.1.
 
@@ -91,7 +91,11 @@ images/scene-1.jpg
 images/sprite.jpg#xywh=240,0,240,135
 ```
 
-Individual frames and `#xywh=x,y,width,height` sprite crops are supported. Alternatively, supply `source.thumbnails: [{ time: 0, end: 10, src: "/scene.jpg" }]`. Thumbnail buttons seek to their timestamps and highlight the active interval. Your media pipeline supplies production thumbnails; the player does not download the whole movie to generate a storyboard.
+Individual frames and `#xywh=x,y,width,height` sprite crops are supported. Alternatively, supply `source.thumbnails: [{ time: 0, end: 10, src: "/scene.jpg" }]`. Thumbnail buttons seek to their timestamps and highlight the active interval. `thumbnailVtt` is optional. Without explicit assets, the player detects standard HLS `EXT-X-IMAGE-STREAM-INF` image playlists (including `EXT-X-TILES` sprites), engine storyboards, and chapter images exposed by Movi. A cover image alone is not treated as a timed storyboard. Arbitrary MKV file attachments are not exposed by this SDK and are not parsed as thumbnail VTT; those files use generated previews.
+
+When no image data is offered, the player requests up to 8 nearby frames (4 in compact layouts), sequentially. Direct files use Movi's isolated preview pipeline; HLS uses a separate paused low-rendition reader. Main playback is never sought for thumbnail generation. The window follows playback or the seek pointer. It does not call whole-video `generateTimeline`. Generation pauses when controls hide, the player leaves the viewport, the tab hides, or main playback buffers; one already-running frame may finish. Old queued positions are discarded when the window changes. Cached generated object URLs are capped at 24 and revoked on eviction, source change, or destruction.
+
+Preview frames can be approximate keyframes and may take time on remote files. They still require metadata, seek indexes, byte ranges, or whole HLS segments as appropriate; one target frame is not one fixed byte request. Linear direct-file sources that report no Range support skip preview decoding. Browser CORS/decode support and server segmentation determine availability. Set `autoThumbnails: false` to disable discovery/generation while retaining explicitly supplied thumbnails.
 
 ## Playback and bundle behavior
 
@@ -133,3 +137,9 @@ Import the repository using your GitHub integration. `vercel.json` selects Vite,
 While playing, controls fade after 3 seconds without activity and reappear on pointer movement, touch, or remote/keyboard input. Leaving the player hides them immediately with a mouse. Paused, loading, open menus, slider drags, and hovering top/bottom controls keep the interface available. Idle remote focus is moved to the player region when controls hide; the first OK/arrow reveals controls, and the next activation acts on them. The first touch on a hidden surface reveals controls without pausing. Visible center-button taps/clicks toggle playback.
 
 Clicking outside an open language, quality, server, or settings panel closes it and consumes that click so the underlying video/control does not also activate. Clicking another menu opener switches panels; selecting options inside a panel remains interactive. Satoru owns pointer events over the video, preventing duplicate toggles from the engine. Icon nodes update only on state changes rather than every time tick.
+
+## Aspect menu
+
+The top-right image-fit icon opens Fit (`contain`, whole image), Fill (`cover`, fill with cropping), Stretch (`fill`, distort to fit), and Zoom (enlarged crop). Movi receives its corresponding `objectFit` mode; native HLS uses CSS object-fit and a 1.2× scale for Zoom. Optional JSON `aspect: "fit" | "fill" | "stretch" | "zoom"` sets the initial selection. Aspect changes do not seek or reload the source, and menu dismissal/remote navigation work like the other panels.
+
+A manual Chromium check also generated the first automatic thumbnail from the supplied Gofile movie while main playback remained paused at 0:00; the visible window contained eight targets from 0:00 to 1:45. Requests used file byte ranges rather than a whole-file download. Third-party URL availability remains outside the player.

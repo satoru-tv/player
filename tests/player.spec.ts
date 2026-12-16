@@ -1,11 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
 
 const clips = [1, 2, 3].map(i => ({ src: `/media/clip-${i}.mkv`, type: 'mkv', title: `Clip ${i}`, ...(i === 2 ? { thumbnailVtt: '/previews/episode.vtt' } : {}) }));
-const fixture = { kind: 'series', tv: true, source: clips[1], servers: [{ label: 'Principal · demo local', source: clips[1] }], series: { episodes: clips, index: 1 } };
+const fixture = { autoThumbnails: false, kind: 'series', tv: true, source: clips[1], servers: [{ label: 'Principal · demo local', source: clips[1] }], series: { episodes: clips, index: 1 } };
 async function open(page: Page) { await page.route('**/config/player.json', route => route.fulfill({ json: fixture })); await page.goto('/'); }
 
 async function apply(page: Page, config: unknown) {
-  await page.locator('#config-json').fill(JSON.stringify(config));
+  await page.locator('#config-json').fill(JSON.stringify({ autoThumbnails: false, ...(config as object) }));
   await page.getByRole('button', { name: 'Aplicar configuración', exact: true }).click();
 }
 
@@ -254,4 +254,83 @@ test('touch wakes hidden controls without pausing; a visible center tap pauses',
   await page.getByRole('button', { name: 'Pause', exact: true }).tap();
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(true);
   await context.close();
+});
+
+test('automatic frames are decoded without VTT and never move main playback', async ({ page }) => {
+  test.setTimeout(90000);
+  await open(page);
+  await apply(page, { autoThumbnails: true, source: { src: '/media/clip-1.mkv' }, tv: true });
+  await page.locator('.satoru-player').scrollIntoViewIfNeeded();
+  await expect(page.locator('.sp-scene')).toHaveCount(8, { timeout: 30000 });
+  await expect(page.locator('.sp-filmstrip img[src^="blob:"]').first()).toBeVisible({ timeout: 60000 });
+  await expect.poll(() => page.locator('.sp-filmstrip img[src^="blob:"]').first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  expect(await page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBe(0);
+  expect(await page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.sp-scene')).toHaveCount(4);
+  await apply(page, { autoThumbnails: false, source: { src: '/media/clip-3.mkv' } });
+  await expect(page.locator('.sp-filmstrip')).toBeHidden();
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /clip-3\.mkv$/);
+});
+
+test('HLS image track is detected and sprites are used without JSON thumbnails', async ({ page }) => {
+  await open(page);
+  await apply(page, { autoThumbnails: true, source: { src: '/media/hls/master.m3u8', type: 'hls' } });
+  await page.locator('.satoru-player').scrollIntoViewIfNeeded();
+  await expect(page.locator('.sp-filmstrip .sp-sprite')).toHaveCount(8, { timeout: 30000 });
+  await expect(page.locator('.sp-filmstrip img').first()).toHaveAttribute('src', /\/media\/hls\/images.jpg$/);
+  await expect.poll(() => page.locator('.sp-filmstrip img').last().evaluate((img: HTMLImageElement) => img.style.left)).toBe('-100%');
+  expect(await page.locator('.satoru-player>video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBe(0);
+});
+
+test('HLS without an image track generates frames using an isolated reader', async ({ page }) => {
+  test.setTimeout(60000);
+  await open(page);
+  await apply(page, { autoThumbnails: true, source: { src: '/media/hls/stream.m3u8', type: 'hls' } });
+  await page.locator('.satoru-player').scrollIntoViewIfNeeded();
+  await expect(page.locator('.sp-filmstrip img[src^="blob:"]').first()).toBeVisible({ timeout: 45000 });
+  await expect.poll(() => page.locator('.sp-filmstrip img[src^="blob:"]').first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  expect(await page.locator('.satoru-player>video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBe(0);
+  expect(await page.locator('.satoru-player>video').evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+});
+
+test('aspect menu applies all four modes to Movi and native HLS', async ({ page }) => {
+  await ready(page);
+  await page.getByRole('button', { name: 'Aspect ratio', exact: true }).click();
+  for (const [name, value] of [['Fill · llenar y recortar', 'cover'], ['Stretch · estirar', 'fill'], ['Zoom · acercar', 'zoom'], ['Fit · imagen completa', 'contain']]) {
+    await page.getByRole('radio', { name, exact: true }).click();
+    expect(await page.locator('movi-player').evaluate((v: any) => v.objectFit)).toBe(value);
+    await expect(page.getByRole('radio', { name, exact: true })).toHaveAttribute('aria-checked', 'true');
+  }
+  await page.locator('.sp-surface').click({ position: { x: 10, y: 150 } });
+  await expect(page.locator('.sp-aspect-panel')).toBeHidden();
+  await apply(page, { source: { src: '/media/hls/stream.m3u8', type: 'hls' }, aspect: 'stretch' });
+  await expect(page.locator('.satoru-player>video')).toHaveCSS('object-fit', 'fill');
+  await page.getByRole('button', { name: 'Aspect ratio', exact: true }).click();
+  await page.getByRole('radio', { name: 'Zoom · acercar', exact: true }).click();
+  expect(await page.locator('.satoru-player>video').evaluate((v: HTMLVideoElement) => v.style.transform)).toBe('scale(1.2)');
+});
+
+test('preview scheduler queues only visible times and revokes evicted blobs', async ({ page }) => {
+  await ready(page);
+  const result = await page.evaluate(async () => {
+    const { AutomaticPreviews } = await import('/src/previews.ts');
+    let inFlight = 0, maxInFlight = 0, live = 0, maxLive = 0;
+    const calls: number[] = [];
+    const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = blob => { live++; maxLive = Math.max(live, maxLive); return create(blob); };
+    URL.revokeObjectURL = url => { live--; revoke(url); };
+    let done: (() => void) | undefined;
+    const previews = new AutomaticPreviews({ discover: async () => [], frame: async (time: number) => { inFlight++; maxInFlight = Math.max(maxInFlight, inFlight); calls.push(time); await new Promise(resolve => setTimeout(resolve, 2)); inFlight--; return new Blob(['preview'], { type: 'image/jpeg' }); }, update: (_: number[], entries: unknown[], pending: boolean) => { if (!pending && entries.length) done?.(); } });
+    try {
+      for (const anchor of [0, 300, 600, 900, 1200]) await new Promise<void>(resolve => { done = resolve; previews.window(anchor, 7200, 8); });
+      const first = calls.slice(0, 8); previews.destroy();
+      return { maxInFlight, live, maxLive, first, count: calls.length };
+    } finally { previews.destroy(); URL.createObjectURL = create; URL.revokeObjectURL = revoke; }
+  });
+  expect(result.maxInFlight).toBe(1);
+  expect(result.maxLive).toBeLessThanOrEqual(25);
+  expect(result.live).toBe(0);
+  expect(result.first).toEqual([0, 15, 30, 45, 60, 75, 90, 105]);
+  expect(result.count).toBe(40);
 });

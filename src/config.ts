@@ -9,6 +9,8 @@ export interface PlayerConfig {
   episodeIndex?: number;
   tv?: boolean;
   watchlist?: boolean;
+  autoThumbnails?: boolean;
+  aspect?: 'fit' | 'fill' | 'stretch' | 'zoom';
 }
 
 function record(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value); }
@@ -42,6 +44,8 @@ function source(value: unknown, path: string) {
 export function parseConfig(value: unknown): PlayerConfig {
   if (!record(value)) throw new Error('La configuración debe ser un objeto JSON.');
   source(value.source, 'source');
+  if (value.autoThumbnails !== undefined && typeof value.autoThumbnails !== 'boolean') throw new Error('autoThumbnails debe ser true o false.');
+  if (value.aspect !== undefined && !['fit', 'fill', 'stretch', 'zoom'].includes(String(value.aspect))) throw new Error('aspect debe ser fit, fill, stretch o zoom.');
   if (value.kind !== undefined && !['movie', 'series'].includes(String(value.kind))) throw new Error('kind debe ser movie o series.');
   if (value.kind === 'movie' && (value.series !== undefined || value.episodes !== undefined)) throw new Error('Una película no admite navegación de episodios.');
   if (value.series !== undefined && (value.episodes !== undefined || value.episodeIndex !== undefined)) throw new Error('Usa series para la navegación; no mezcles el formato anterior.');

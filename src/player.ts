@@ -1,5 +1,6 @@
 import './player.css';
 import type Hls from 'hls.js';
+import { AutomaticPreviews, HlsPreviewReader, discoverHlsImages } from './previews';
 import type { MoviElement } from 'movi-player/element';
 import { parseConfig, type PlayerConfig } from './config';
 import { parseThumbnailVtt, normalizeSubtitleVtt } from './vtt';
@@ -19,6 +20,7 @@ const languageName = (value?: string) => { if (!value) return ''; try { return n
 
 const icon = (name: string) => {
   const paths: Record<string, string> = {
+    aspect: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="m8 9-3 3 3 3m8-6 3 3-3 3"/>',
     subtitles: '<path d="M3 4h18v13H9l-5 4v-4H3Z M7 8h10M7 12h7"/>',
     quality: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9v6m4-6v6m-4-3h4m4-3v6h2a3 3 0 0 0 0-6Z"/>',
     previous: '<path d="M6 5v14m13-14L8 12l11 7Z"/>',
@@ -62,6 +64,18 @@ export class SatoruPlayer {
   private draggingControl = false;
   private hoveringControl = false;
   private lastPaused?: boolean;
+  private automatic?: AutomaticPreviews;
+  private previewReader?: HlsPreviewReader;
+  private source?: Source;
+  private autoThumbnails = true;
+  private visibleInViewport = true;
+  private viewportObserver: IntersectionObserver;
+  private previewWindowKey = '';
+  private previewAnchor?: number;
+  private explicitPreviews = false;
+  private previewMetadataPending = false;
+  private previewRangeSupported = true;
+  private aspect: 'fit' | 'fill' | 'stretch' | 'zoom' = 'fit';
   private audioChanged = () => this.syncAudio();
   private subtitleChanged = () => this.syncSubtitles();
   private el<T extends HTMLElement>(selector: string) { return this.root.querySelector<T>(selector)!; }
@@ -83,6 +97,7 @@ export class SatoruPlayer {
         <div class="sp-tools">
           <button class="sp-favorite sp-circle" aria-label="Add to watchlist" aria-pressed="false" ${options.onFavorite ? '' : 'hidden'}>${icon('plus')}</button>
           <button class="sp-servers sp-circle" aria-label="Servers" aria-expanded="false" ${options.servers?.length ? '' : 'hidden'}>${icon('server')}</button>
+          <button class="sp-aspect sp-circle" aria-label="Aspect ratio" aria-expanded="false" title="Ajuste de imagen">${icon('aspect')}</button>
           <button class="sp-settings sp-circle" aria-label="Settings" aria-expanded="false" title="Playback settings">${icon('settings')}</button>
         </div>
       </div>
@@ -97,6 +112,12 @@ export class SatoruPlayer {
       </div>
       <div class="sp-server-panel" hidden><strong>Servidores</strong><p>Selecciona una fuente</p><div class="sp-server-list"></div></div>
       <div class="sp-quality-panel" hidden><strong>Calidad</strong><select class="sp-quality" aria-label="Quality selection" hidden></select><div class="sp-quality-list sp-options"></div></div>
+      <div class="sp-aspect-panel" hidden><strong>Ajuste de imagen</strong><div class="sp-options" role="radiogroup" aria-label="Ajuste de imagen">
+        <button type="button" role="radio" data-aspect="fit" aria-checked="true">Fit · imagen completa</button>
+        <button type="button" role="radio" data-aspect="fill" aria-checked="false">Fill · llenar y recortar</button>
+        <button type="button" role="radio" data-aspect="stretch" aria-checked="false">Stretch · estirar</button>
+        <button type="button" role="radio" data-aspect="zoom" aria-checked="false">Zoom · acercar</button>
+      </div></div>
       <div class="sp-settings-panel" hidden>
         <span class="sp-panel-title">Ajustes de reproducción</span>
         <label>Velocidad <select class="sp-speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
@@ -143,6 +164,8 @@ export class SatoruPlayer {
     listen(this.el('.sp-previous'), 'click', () => this.options.onPreviousEpisode?.());
     listen(this.el('.sp-next'), 'click', () => this.options.onNextEpisode?.());
     listen(this.el('.sp-back'), 'click', () => this.options.onBack?.());
+    listen(this.el('.sp-aspect'), 'click', () => { const panel = this.el('.sp-aspect-panel'), open = panel.hidden; this.closePanels(); panel.hidden = !open; this.el('.sp-aspect').setAttribute('aria-expanded', String(open)); if (open) panel.querySelector<HTMLElement>('[aria-checked=true]')?.focus(); });
+    this.root.querySelectorAll<HTMLElement>('[data-aspect]').forEach(button => listen(button, 'click', () => this.setAspect(button.dataset.aspect as typeof this.aspect)));
     listen(this.el('.sp-settings'), 'click', () => {
       const panel = this.el('.sp-settings-panel'); const open = panel.hidden; this.closePanels(); panel.hidden = !open;
       this.el('.sp-settings').setAttribute('aria-expanded', String(!panel.hidden));
@@ -182,7 +205,7 @@ export class SatoruPlayer {
     });
     this.root.addEventListener('click', event => {
       const target = event.target as Element;
-      if (this.hasOpenPanel() && !target.closest('.sp-language-panel, .sp-quality-panel, .sp-server-panel, .sp-settings-panel') && !target.closest('.sp-language, .sp-quality-button, .sp-servers, .sp-settings')) {
+      if (this.hasOpenPanel() && !target.closest('.sp-language-panel, .sp-quality-panel, .sp-server-panel, .sp-settings-panel, .sp-aspect-panel') && !target.closest('.sp-language, .sp-quality-button, .sp-servers, .sp-settings, .sp-aspect')) {
         event.preventDefault(); event.stopImmediatePropagation();
         this.closePanels(); this.root.focus({ preventScroll: true }); this.showControls();
       }
@@ -209,8 +232,13 @@ export class SatoruPlayer {
     }));
     listen(this.root, 'keydown', e => this.key(e as KeyboardEvent));
     this.bindMedia();
-    this.observer = new ResizeObserver(([entry]) => this.root.classList.toggle('sp-compact', entry.contentRect.width < 600));
+    this.observer = new ResizeObserver(([entry]) => { this.root.classList.toggle('sp-compact', entry.contentRect.width < 600); this.refreshAutomatic(); });
     this.observer.observe(this.root);
+    this.viewportObserver = new IntersectionObserver(([entry]) => { this.visibleInViewport = entry.isIntersecting; this.refreshAutomatic(); });
+    this.viewportObserver.observe(this.root);
+    listen(document, 'visibilitychange', () => this.refreshAutomatic());
+    listen(this.el('.sp-seek'), 'pointermove', event => { const seek = this.el('.sp-seek'), rect = seek.getBoundingClientRect(); const time = Math.max(0, Math.min(1, ((event as PointerEvent).clientX - rect.left) / rect.width)) * this.video.duration; this.previewAnchor = time; this.refreshAutomatic(time); });
+    listen(this.el('.sp-seek'), 'pointerleave', () => { this.previewAnchor = undefined; this.refreshAutomatic(); });
     if (options.source) void this.load(options.source);
   }
 
@@ -219,6 +247,8 @@ export class SatoruPlayer {
     const listen = (target: EventTarget, event: string, fn: EventListener) => target.addEventListener(event, fn, { signal: this.mediaAbort.signal });
     for (const event of ['timeupdate', 'durationchange', 'play', 'pause', 'ended', 'volumechange', 'loadedmetadata']) listen(this.media, event, () => this.render());
     for (const event of ['trackschange', 'audiotrackchange', 'subtitletrackchange', 'loadedmetadata']) listen(this.media, event, () => { this.syncAudio(); this.syncSubtitles(); this.render(); });
+    listen(this.media, 'linearmode', () => { this.previewRangeSupported = false; });
+    listen(this.media, 'loadeddata', () => this.refreshAutomatic());
     listen(this.media, 'waiting', () => this.message('Cargando…'));
     listen(this.media, 'playing', () => this.message(''));
     listen(this.media, 'canplay', () => this.message(''));
@@ -231,6 +261,8 @@ export class SatoruPlayer {
   }
   async configure(value: unknown) {
     const config = parseConfig(value); this.config = config; this.episodeIndex = config.series?.index ?? config.episodeIndex ?? 0;
+    this.autoThumbnails = config.autoThumbnails !== false;
+    if (config.aspect) this.setAspect(config.aspect);
     if (config.tv !== undefined) this.setTVMode(config.tv);
     this.options.servers = config.servers || [];
     this.el('.sp-favorite').hidden = config.watchlist === false || !this.options.onFavorite;
@@ -265,15 +297,17 @@ export class SatoruPlayer {
     this.updateEpisodes(); void this.load(source); this.focusPrimary();
   }
   private async loadThumbnailVtt(url: string, generation: number) {
-    try { const absolute = new URL(url, location.href).href; const response = await fetch(absolute, { signal: this.abort.signal });
+    try { const absolute = new URL(url, location.href).href; const response = await fetch(absolute, { signal: AbortSignal.any([this.abort.signal, this.mediaAbort.signal]) });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const frames = parseThumbnailVtt(await response.text(), response.url || absolute);
-      if (generation === this.generation && !this.destroyed) this.setThumbnails(frames);
-    } catch (error) { if (generation === this.generation && !this.destroyed) this.options.onError?.(`Miniaturas WebVTT: ${(error as Error).message}`); }
+      if (generation === this.generation && !this.destroyed) { this.explicitPreviews = !!frames.length; this.previewMetadataPending = false; this.setThumbnails(frames); this.refreshAutomatic(); }
+    } catch (error) { if (generation === this.generation && !this.destroyed) { this.previewMetadataPending = false; this.options.onError?.(`Miniaturas WebVTT: ${(error as Error).message}`); this.refreshAutomatic(); } }
   }
   async load(source: Source): Promise<void> {
     if (this.destroyed) return;
     const generation = ++this.generation;
+    this.automatic?.destroy(); this.automatic = undefined; this.previewReader?.destroy(); this.previewReader = undefined;
+    this.previewRangeSupported = true; this.previewWindowKey = ''; this.previewAnchor = undefined; this.explicitPreviews = !!source.thumbnails?.length; this.previewMetadataPending = !!source.thumbnailVtt; this.source = undefined; this.el('.sp-filmstrip').dataset.automatic = 'false';
     this.lastPaused = undefined; this.showControls();
     this.hls?.destroy(); this.hls = undefined;
     this.mediaAbort.abort();
@@ -332,7 +366,7 @@ export class SatoruPlayer {
         track.label = subtitle.label; track.srclang = subtitle.language; track.default = subtitle.default || false;
         this.media.append(track);
       }
-    this.root.prepend(this.media); this.bindMedia();
+    this.root.prepend(this.media); this.bindMedia(); this.applyAspect(); this.source = source;
     this.video.poster = source.poster || '';
     if (!isHls && source.subtitles?.length) this.video.crossOrigin = 'anonymous';
     else this.video.removeAttribute('crossorigin');
@@ -363,11 +397,73 @@ export class SatoruPlayer {
       if (source.thumbnailVtt) void this.loadThumbnailVtt(source.thumbnailVtt, generation);
     } catch { if (generation === this.generation) this.fail('Could not initialize playback. Check your connection and try again.'); }
   }
+  setAspect(mode: 'fit' | 'fill' | 'stretch' | 'zoom') {
+    this.aspect = mode; this.applyAspect();
+    this.root.querySelectorAll<HTMLElement>('[data-aspect]').forEach(button => button.setAttribute('aria-checked', String(button.dataset.aspect === mode)));
+  }
+  private applyAspect() {
+    const fit = { fit: 'contain', fill: 'cover', stretch: 'fill', zoom: 'zoom' } as const;
+    this.root.dataset.aspect = this.aspect;
+    if (this.media.tagName === 'MOVI-PLAYER') (this.media as MoviElement).objectFit = fit[this.aspect];
+    else { this.media.style.objectFit = this.aspect === 'zoom' ? 'cover' : fit[this.aspect]; this.media.style.transform = this.aspect === 'zoom' ? 'scale(1.2)' : ''; }
+  }
+  private refreshAutomatic(anchor = this.previewAnchor ?? this.video.currentTime) {
+    if (this.destroyed || !this.source || !this.autoThumbnails || this.explicitPreviews || this.previewMetadataPending) return;
+    const duration = this.video.duration;
+    if (!Number.isFinite(duration) || duration <= 0 || this.video.readyState < 2) return;
+    const movi = this.media.tagName === 'MOVI-PLAYER' ? this.media as MoviElement : undefined;
+    if (!this.automatic) {
+      const generation = this.generation, media = this.media, source = this.source;
+      this.automatic = new AutomaticPreviews({
+        discover: async signal => {
+          if (!movi) return discoverHlsImages(new URL(source.src, location.href).href, signal);
+          const core = movi.player; if (!core) return [];
+          const chapters = core.getChapters().filter(chapter => chapter.image).map(chapter => ({ time: chapter.start, end: chapter.end, src: new URL(chapter.image!, new URL(source.src, location.href)).href }));
+          await core.whenStoryboardReady();
+          return chapters;
+        },
+        frame: async time => {
+          if (generation !== this.generation || this.destroyed) return null;
+          if (movi?.player) { if (!this.previewRangeSupported) return null; movi.player.setPreviewsEnabled(true); return movi.player.getPreviewFrame(time, null, true); }
+          this.previewReader ||= new HlsPreviewReader(new URL(source.src, location.href).href);
+          return this.previewReader.frame(time);
+        },
+        idle: () => { if (generation === this.generation) movi?.player?.stopPreviewFill(); },
+        update: (times, entries, pending) => {
+          if (generation !== this.generation || this.destroyed || this.media !== media) return;
+          this.el('.sp-filmstrip').dataset.automatic = 'true';
+          this.el('.sp-filmstrip').style.setProperty('--sp-frame-width', `${100 / Math.max(1, times.length)}%`);
+          const key = times.join(',');
+          if (key !== this.previewWindowKey) { this.previewWindowKey = key; this.setThumbnails(times.map((time, i) => entries[i] || { time, src: '' })); }
+          times.forEach((time, i) => {
+            const frame = entries[i]; if (!frame) return;
+            const previous = this.thumbnails[i]; if (!previous || previous.time !== time || previous.src === frame.src) return;
+            this.thumbnails[i] = frame;
+            const button = this.el('.sp-filmstrip').children[i] as HTMLElement | undefined;
+            const image = button?.querySelector('img'); if (image) {
+              if (frame.xywh && button && !button.querySelector('.sp-sprite')) {
+                const [x, y, width, height] = frame.xywh;
+                const crop = document.createElement('span'); crop.className = 'sp-sprite';
+                button.insertBefore(crop, image); crop.append(image);
+                image.addEventListener('load', () => { image.style.width = `${image.naturalWidth * 100 / width}%`; image.style.height = 'auto'; image.style.maxWidth = 'none'; image.style.position = 'absolute'; image.style.left = `${-x * 100 / width}%`; image.style.top = `${-y * 100 / height}%`; }, { once: true });
+              }
+              image.src = frame.src; image.hidden = false; button?.classList.remove('sp-scene-pending');
+            }
+          });
+          this.el('.sp-filmstrip').dataset.previews = entries.some(Boolean) ? 'ready' : pending ? 'pending' : 'unavailable';
+          if (!pending && !entries.some(Boolean)) { this.el('.sp-filmstrip').hidden = true; this.root.classList.remove('sp-has-scenes'); }
+        }
+      });
+    }
+    const active = !this.controlsHidden && this.visibleInViewport && !document.hidden && !this.root.classList.contains('sp-loading');
+    this.automatic.setActive(active);
+    if (active) this.automatic.window(Number.isFinite(anchor) ? anchor : 0, duration, this.root.classList.contains('sp-compact') ? 4 : 8);
+  }
   setTVMode(enabled: boolean) { this.root.classList.toggle('sp-tv', enabled); }
-  private hasOpenPanel() { return ['server', 'settings', 'language', 'quality'].some(name => !this.el(`.sp-${name}-panel`).hidden); }
+  private hasOpenPanel() { return ['server', 'settings', 'language', 'quality', 'aspect'].some(name => !this.el(`.sp-${name}-panel`).hidden); }
   private showControls() {
     if (this.destroyed) return;
-    this.controlsHidden = false; this.root.classList.remove('sp-controls-hidden'); this.scheduleHide();
+    this.controlsHidden = false; this.root.classList.remove('sp-controls-hidden'); this.scheduleHide(); this.refreshAutomatic();
   }
   private scheduleHide() {
     window.clearTimeout(this.hideTimer);
@@ -378,11 +474,11 @@ export class SatoruPlayer {
     window.clearTimeout(this.hideTimer);
     if (this.destroyed || this.video.paused || this.hasOpenPanel() || this.draggingControl || this.hoveringControl || this.root.classList.contains('sp-loading')) return;
     if (this.root.contains(document.activeElement)) this.root.focus({ preventScroll: true });
-    this.controlsHidden = true; this.root.classList.add('sp-controls-hidden');
+    this.controlsHidden = true; this.root.classList.add('sp-controls-hidden'); this.automatic?.setActive(false);
   }
   private closePanels() {
-    for (const name of ['settings', 'server', 'language', 'quality']) this.el(`.sp-${name}-panel`).hidden = true;
-    for (const name of ['settings', 'servers', 'language', 'quality-button']) this.el(`.sp-${name}`).setAttribute('aria-expanded', 'false');
+    for (const name of ['settings', 'server', 'language', 'quality', 'aspect']) this.el(`.sp-${name}-panel`).hidden = true;
+    for (const name of ['settings', 'servers', 'language', 'quality-button', 'aspect']) this.el(`.sp-${name}`).setAttribute('aria-expanded', 'false');
     this.scheduleHide();
   }
   private seekBy(seconds: number) { if (Number.isFinite(this.video.duration)) this.video.currentTime = Math.max(0, Math.min(this.video.duration, this.video.currentTime + seconds)); }
@@ -391,7 +487,7 @@ export class SatoruPlayer {
     if (!this.root.classList.contains('sp-tv')) return false;
     if (['Escape', 'Backspace', 'BrowserBack', 'GoBack'].includes(event.key) || event.keyCode === 10009) {
       event.preventDefault();
-      if (['server', 'settings', 'language', 'quality'].some(name => !this.el(`.sp-${name}-panel`).hidden)) { this.closePanels(); this.focusPrimary(); }
+      if (['server', 'settings', 'language', 'quality', 'aspect'].some(name => !this.el(`.sp-${name}-panel`).hidden)) { this.closePanels(); this.focusPrimary(); }
       else this.options.onBack?.();
       return true;
     }
@@ -404,7 +500,7 @@ export class SatoruPlayer {
       active.dispatchEvent(new Event('change', { bubbles: true })); return true;
     }
     if (active?.matches('input[type=range]') && ['ArrowLeft', 'ArrowRight'].includes(event.key)) return false;
-    const panel = ['server', 'settings', 'language', 'quality'].map(name => this.el(`.sp-${name}-panel`)).find(el => !el.hidden) || this.root;
+    const panel = ['server', 'settings', 'language', 'quality', 'aspect'].map(name => this.el(`.sp-${name}-panel`)).find(el => !el.hidden) || this.root;
     const targets = Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)')).filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[hidden]'));
     event.preventDefault();
     if (!targets.includes(active)) { (panel === this.root && targets.includes(this.el('.sp-play')) ? this.el('.sp-play') : targets[0])?.focus(); return true; }
@@ -423,7 +519,7 @@ export class SatoruPlayer {
   async play() { try { await this.video.play(); } catch (error) { if ((error as DOMException).name !== 'AbortError') this.message('Press play to start. If playback fails, check the source format.'); } }
   pause() { this.video.pause(); }
   async toggle() { if (!this.video.currentSrc && !this.hls) return; if (this.video.paused) await this.play(); else this.pause(); }
-  destroy() { window.clearTimeout(this.hideTimer); this.destroyed = true; ++this.generation; this.abort.abort(); this.observer.disconnect(); this.hls?.destroy(); this.video.pause(); this.video.removeAttribute('src'); this.mediaAbort.abort(); this.subtitleUrls.forEach(url => URL.revokeObjectURL(url)); this.video.remove(); this.root.remove(); }
+  destroy() { window.clearTimeout(this.hideTimer); this.destroyed = true; ++this.generation; this.abort.abort(); this.observer.disconnect(); this.viewportObserver.disconnect(); this.automatic?.destroy(); this.previewReader?.destroy(); this.hls?.destroy(); this.video.pause(); this.video.removeAttribute('src'); this.mediaAbort.abort(); this.subtitleUrls.forEach(url => URL.revokeObjectURL(url)); this.video.remove(); this.root.remove(); }
   private message(message: string) {
     const loading = /loading|buffering|cargando|preparando|taking (?:too )?long|check your connection|read timeout|timed out|timeout at \d+/i.test(message);
     this.el('.sp-spinner').hidden = !loading;
@@ -431,7 +527,7 @@ export class SatoruPlayer {
     this.root.classList.toggle('sp-loading', loading);
     this.root.setAttribute('aria-busy', String(loading));
     this.el('.sp-message').textContent = loading ? '' : message;
-    if (loading || message) this.showControls(); else this.scheduleHide();
+    if (loading || message) this.showControls(); else { this.scheduleHide(); this.refreshAutomatic(); }
   }
   private fail(message: string) { this.message(message); if (!this.root.classList.contains('sp-loading')) this.options.onError?.(message); }
   private select(selector: string, choices: { value: number; label: string }[], selected: number) {
@@ -482,7 +578,7 @@ export class SatoruPlayer {
     for (const thumbnail of this.thumbnails) {
       const button = document.createElement('button'); button.className = 'sp-scene'; button.type = 'button';
       button.setAttribute('aria-label', `Seek to ${time(thumbnail.time)}`);
-      const img = document.createElement('img'); img.src = thumbnail.src; img.alt = ''; img.loading = 'lazy';
+      const img = document.createElement('img'); if (thumbnail.src) img.src = thumbnail.src; else { img.hidden = true; button.classList.add('sp-scene-pending'); } img.alt = ''; img.loading = 'lazy';
       if (thumbnail.xywh) {
         const [x, y, width, height] = thumbnail.xywh;
         const crop = document.createElement('span'); crop.className = 'sp-sprite'; crop.style.aspectRatio = `${width}/${height}`;
@@ -513,6 +609,7 @@ export class SatoruPlayer {
     const mute = this.el('.sp-mute'), silent = v.muted || v.volume === 0;
     if (mute.dataset.silent !== String(silent)) { mute.dataset.silent = String(silent); mute.innerHTML = icon(silent ? 'mute' : 'volume'); }
     mute.setAttribute('aria-label', v.muted ? 'Unmute' : 'Mute');
+    this.refreshAutomatic();
   }
   private async fullscreen() {
     try {
