@@ -127,3 +127,9 @@ The automated integration-test fixture uses three 14-second test clips derived f
 ## Vercel
 
 Import the repository using your GitHub integration. `vercel.json` selects Vite, `npm run build`, and `site/`. No API keys are required for the included local assets. The public demo currently publishes through Sites; GitHub pushes require a connected account with write access, and no Vercel connection is configured here.
+
+## Control visibility and clicks
+
+While playing, controls fade after 3 seconds without activity and reappear on pointer movement, touch, or remote/keyboard input. Leaving the player hides them immediately with a mouse. Paused, loading, open menus, slider drags, and hovering top/bottom controls keep the interface available. Idle remote focus is moved to the player region when controls hide; the first OK/arrow reveals controls, and the next activation acts on them. The first touch on a hidden surface reveals controls without pausing. Visible center-button taps/clicks toggle playback.
+
+Clicking outside an open language, quality, server, or settings panel closes it and consumes that click so the underlying video/control does not also activate. Clicking another menu opener switches panels; selecting options inside a panel remains interactive. Satoru owns pointer events over the video, preventing duplicate toggles from the engine. Icon nodes update only on state changes rather than every time tick.

@@ -162,3 +162,96 @@ test('public page has one JSON and Blade Runner, without example selectors', asy
   await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeVisible();
   await expect(page.locator('.sp-episode-row')).toBeHidden();
 });
+
+
+async function ready(page: Page) {
+  await open(page);
+  await expect(page.locator('.sp-spinner')).toBeHidden({ timeout: 30000 });
+  await expect(page.locator('#track-info')).toHaveText('Detectados: 2 audios · 2 subtítulos');
+}
+
+test('center icon accepts long and repeated clicks while time updates', async ({ page }) => {
+  await ready(page);
+  const media = page.locator('movi-player');
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await expect.poll(() => media.evaluate((v: any) => v.paused)).toBe(false);
+    const button = page.getByRole('button', { name: 'Pause', exact: true });
+    const box = (await button.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(450);
+    await page.mouse.up();
+    await expect.poll(() => media.evaluate((v: any) => v.paused)).toBe(true);
+  }
+});
+
+test('outside clicks close every menu without toggling playback', async ({ page }) => {
+  await ready(page);
+  const media = page.locator('movi-player');
+  for (const name of ['Language and subtitles', 'Servers', 'Settings']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await page.locator('.sp-surface').click({ position: { x: 10, y: 200 } });
+    await expect(page.getByRole('button', { name, exact: true })).toHaveAttribute('aria-expanded', 'false');
+    await expect.poll(() => media.evaluate((v: any) => v.paused)).toBe(true);
+  }
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
+  await page.getByRole('button', { name: 'Enter fullscreen', exact: true }).click();
+  await expect(page.locator('.sp-language-panel')).toBeHidden();
+  expect(await page.evaluate(() => document.fullscreenElement)).toBe(null);
+  await expect.poll(() => media.evaluate((v: any) => v.paused)).toBe(false);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect.poll(() => media.evaluate((v: any) => v.paused)).toBe(true);
+});
+
+test('playing controls hide on idle, wake on movement, and stay open for menus', async ({ page }) => {
+  await ready(page);
+  const root = page.locator('.satoru-player');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  const box = (await root.boundingBox())!;
+  await page.mouse.move(box.x + 10, box.y + box.height / 3);
+  await expect(root).toHaveClass(/sp-controls-hidden/, { timeout: 6000 });
+  await page.mouse.move(box.x + 20, box.y + box.height / 3);
+  await expect(root).not.toHaveClass(/sp-controls-hidden/);
+  await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
+  await page.mouse.move(box.x + 10, box.y + box.height / 3);
+  await page.waitForTimeout(3300);
+  await expect(root).not.toHaveClass(/sp-controls-hidden/);
+  await expect(page.locator('.sp-language-panel')).toBeVisible();
+  await page.locator('.sp-surface').click({ position: { x: 10, y: 150 } });
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.waitForTimeout(3300);
+  await expect(root).not.toHaveClass(/sp-controls-hidden/);
+});
+
+test('remote wake reveals controls before OK can pause', async ({ page }) => {
+  await ready(page);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.satoru-player')).toHaveClass(/sp-controls-hidden/);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.satoru-player')).not.toHaveClass(/sp-controls-hidden/);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(false);
+  await expect(page.locator('.satoru-player')).toHaveClass(/sp-controls-hidden/, { timeout: 6000 });
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.satoru-player')).not.toHaveClass(/sp-controls-hidden/);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(true);
+});
+
+test('touch wakes hidden controls without pausing; a visible center tap pauses', async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: 'http://127.0.0.1:3000', hasTouch: true, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await open(page);
+  await expect(page.locator('.sp-spinner')).toBeHidden({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Play', exact: true }).tap();
+  await expect(page.locator('.satoru-player')).toHaveClass(/sp-controls-hidden/, { timeout: 6000 });
+  const surface = (await page.locator('.sp-surface').boundingBox())!;
+  await page.touchscreen.tap(surface.x + 5, surface.y + surface.height / 2);
+  await expect(page.locator('.satoru-player')).not.toHaveClass(/sp-controls-hidden/);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(false);
+  await page.getByRole('button', { name: 'Pause', exact: true }).tap();
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(true);
+  await context.close();
+});

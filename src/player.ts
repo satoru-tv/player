@@ -54,6 +54,14 @@ export class SatoruPlayer {
   private destroyed = false;
   private observer: ResizeObserver;
   private nativeAudio?: NativeAudioTracks;
+  private hideTimer?: number;
+  private controlsHidden = false;
+  private keyboardNavigation = false;
+  private pointerType = 'mouse';
+  private surfaceWasHidden = false;
+  private draggingControl = false;
+  private hoveringControl = false;
+  private lastPaused?: boolean;
   private audioChanged = () => this.syncAudio();
   private subtitleChanged = () => this.syncSubtitles();
   private el<T extends HTMLElement>(selector: string) { return this.root.querySelector<T>(selector)!; }
@@ -67,6 +75,7 @@ export class SatoruPlayer {
     this.root.setAttribute('aria-label', 'Video player');
     this.root.innerHTML = `
       <video playsinline preload="metadata"></video>
+      <div class="sp-surface" aria-hidden="true"></div>
       <div class="sp-empty"><span class="sp-orbit">${icon('play')}</span><strong>Your next frame starts here.</strong><span>Load a video to start watching</span></div>
       <div class="sp-top">
         <button class="sp-back sp-circle" aria-label="Go back" ${options.onBack ? '' : 'hidden'}>${icon('back')}</button>
@@ -144,7 +153,11 @@ export class SatoruPlayer {
       this.el('.sp-language').setAttribute('aria-expanded', String(open));
       if (open) panel.querySelector<HTMLElement>('button')?.focus();
     });
-    listen(this.el('.sp-play'), 'click', () => void this.toggle());
+    listen(this.el('.sp-play'), 'click', () => { this.showControls(); if (!this.keyboardNavigation) this.root.focus({ preventScroll: true }); void this.toggle(); });
+    listen(this.el('.sp-surface'), 'click', () => {
+      if (this.pointerType === 'touch' && this.surfaceWasHidden) { this.showControls(); return; }
+      this.showControls(); this.root.focus({ preventScroll: true }); void this.toggle();
+    });
     listen(this.el('.sp-mute'), 'click', () => { this.video.muted = !this.video.muted; });
     listen(this.el('.sp-volume'), 'input', e => { this.video.volume = Number((e.target as HTMLInputElement).value); this.video.muted = false; });
     listen(this.el('.sp-seek'), 'input', e => { if (Number.isFinite(this.video.duration)) this.video.currentTime = Number((e.target as HTMLInputElement).value) / 100 * this.video.duration; });
@@ -167,6 +180,33 @@ export class SatoruPlayer {
         else { void movi.player?.selectSubtitleTrack(null); void movi.selectSubtitleLang(movi.getSubtitleLangs()[index - tracks.length]?.lang || null); }
       } else Array.from(this.video.textTracks || []).forEach((track, i) => { track.mode = String(i) === value ? 'showing' : 'disabled'; });
     });
+    this.root.addEventListener('click', event => {
+      const target = event.target as Element;
+      if (this.hasOpenPanel() && !target.closest('.sp-language-panel, .sp-quality-panel, .sp-server-panel, .sp-settings-panel') && !target.closest('.sp-language, .sp-quality-button, .sp-servers, .sp-settings')) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        this.closePanels(); this.root.focus({ preventScroll: true }); this.showControls();
+      }
+    }, { capture: true, signal: this.abort.signal });
+    listen(this.root, 'click', () => this.showControls());
+    listen(this.root, 'pointerenter', event => { if ((event as PointerEvent).pointerType !== 'touch') this.showControls(); });
+    listen(this.root, 'pointermove', event => {
+      this.keyboardNavigation = false;
+      const target = event.target as Element;
+      this.hoveringControl = (event as PointerEvent).pointerType !== 'touch' && !!target.closest('.sp-controls button, .sp-controls input, .sp-top button');
+      this.showControls();
+    });
+    listen(this.root, 'pointerleave', event => { this.hoveringControl = false; if ((event as PointerEvent).pointerType !== 'touch') this.hideControls(); });
+    listen(this.root, 'pointerdown', event => {
+      this.keyboardNavigation = false; this.pointerType = (event as PointerEvent).pointerType;
+      this.surfaceWasHidden = this.controlsHidden;
+      this.draggingControl = !!(event.target as Element).closest('input[type=range]');
+      this.showControls();
+    });
+    for (const event of ['pointerup', 'pointercancel']) listen(window, event, () => { this.draggingControl = false; this.scheduleHide(); });
+    listen(this.root, 'focusin', () => { if (this.keyboardNavigation) this.showControls(); });
+    listen(this.root, 'focusout', () => queueMicrotask(() => {
+      if (!this.root.contains(document.activeElement)) { this.keyboardNavigation = false; this.scheduleHide(); }
+    }));
     listen(this.root, 'keydown', e => this.key(e as KeyboardEvent));
     this.bindMedia();
     this.observer = new ResizeObserver(([entry]) => this.root.classList.toggle('sp-compact', entry.contentRect.width < 600));
@@ -177,7 +217,6 @@ export class SatoruPlayer {
   private bindMedia() {
     this.mediaAbort.abort(); this.mediaAbort = new AbortController();
     const listen = (target: EventTarget, event: string, fn: EventListener) => target.addEventListener(event, fn, { signal: this.mediaAbort.signal });
-    listen(this.media, 'click', () => void this.toggle());
     for (const event of ['timeupdate', 'durationchange', 'play', 'pause', 'ended', 'volumechange', 'loadedmetadata']) listen(this.media, event, () => this.render());
     for (const event of ['trackschange', 'audiotrackchange', 'subtitletrackchange', 'loadedmetadata']) listen(this.media, event, () => { this.syncAudio(); this.syncSubtitles(); this.render(); });
     listen(this.media, 'waiting', () => this.message('Cargando…'));
@@ -235,6 +274,7 @@ export class SatoruPlayer {
   async load(source: Source): Promise<void> {
     if (this.destroyed) return;
     const generation = ++this.generation;
+    this.lastPaused = undefined; this.showControls();
     this.hls?.destroy(); this.hls = undefined;
     this.mediaAbort.abort();
     this.subtitleUrls.forEach(url => URL.revokeObjectURL(url)); this.subtitleUrls = [];
@@ -324,9 +364,26 @@ export class SatoruPlayer {
     } catch { if (generation === this.generation) this.fail('Could not initialize playback. Check your connection and try again.'); }
   }
   setTVMode(enabled: boolean) { this.root.classList.toggle('sp-tv', enabled); }
+  private hasOpenPanel() { return ['server', 'settings', 'language', 'quality'].some(name => !this.el(`.sp-${name}-panel`).hidden); }
+  private showControls() {
+    if (this.destroyed) return;
+    this.controlsHidden = false; this.root.classList.remove('sp-controls-hidden'); this.scheduleHide();
+  }
+  private scheduleHide() {
+    window.clearTimeout(this.hideTimer);
+    if (this.destroyed || this.video.paused || this.hasOpenPanel() || this.draggingControl || this.hoveringControl || this.root.classList.contains('sp-loading')) return;
+    this.hideTimer = window.setTimeout(() => this.hideControls(), 3000);
+  }
+  private hideControls() {
+    window.clearTimeout(this.hideTimer);
+    if (this.destroyed || this.video.paused || this.hasOpenPanel() || this.draggingControl || this.hoveringControl || this.root.classList.contains('sp-loading')) return;
+    if (this.root.contains(document.activeElement)) this.root.focus({ preventScroll: true });
+    this.controlsHidden = true; this.root.classList.add('sp-controls-hidden');
+  }
   private closePanels() {
     for (const name of ['settings', 'server', 'language', 'quality']) this.el(`.sp-${name}-panel`).hidden = true;
     for (const name of ['settings', 'servers', 'language', 'quality-button']) this.el(`.sp-${name}`).setAttribute('aria-expanded', 'false');
+    this.scheduleHide();
   }
   private seekBy(seconds: number) { if (Number.isFinite(this.video.duration)) this.video.currentTime = Math.max(0, Math.min(this.video.duration, this.video.currentTime + seconds)); }
   private focusPrimary() { if (getComputedStyle(this.el('.sp-play')).visibility === 'hidden') this.root.focus(); else this.el('.sp-play').focus(); }
@@ -366,13 +423,15 @@ export class SatoruPlayer {
   async play() { try { await this.video.play(); } catch (error) { if ((error as DOMException).name !== 'AbortError') this.message('Press play to start. If playback fails, check the source format.'); } }
   pause() { this.video.pause(); }
   async toggle() { if (!this.video.currentSrc && !this.hls) return; if (this.video.paused) await this.play(); else this.pause(); }
-  destroy() { this.destroyed = true; ++this.generation; this.abort.abort(); this.observer.disconnect(); this.hls?.destroy(); this.video.pause(); this.video.removeAttribute('src'); this.mediaAbort.abort(); this.subtitleUrls.forEach(url => URL.revokeObjectURL(url)); this.video.remove(); this.root.remove(); }
+  destroy() { window.clearTimeout(this.hideTimer); this.destroyed = true; ++this.generation; this.abort.abort(); this.observer.disconnect(); this.hls?.destroy(); this.video.pause(); this.video.removeAttribute('src'); this.mediaAbort.abort(); this.subtitleUrls.forEach(url => URL.revokeObjectURL(url)); this.video.remove(); this.root.remove(); }
   private message(message: string) {
     const loading = /loading|buffering|cargando|preparando|taking (?:too )?long|check your connection|read timeout|timed out|timeout at \d+/i.test(message);
     this.el('.sp-spinner').hidden = !loading;
+    if (loading && document.activeElement === this.el('.sp-play')) this.root.focus({ preventScroll: true });
     this.root.classList.toggle('sp-loading', loading);
     this.root.setAttribute('aria-busy', String(loading));
     this.el('.sp-message').textContent = loading ? '' : message;
+    if (loading || message) this.showControls(); else this.scheduleHide();
   }
   private fail(message: string) { this.message(message); if (!this.root.classList.contains('sp-loading')) this.options.onError?.(message); }
   private select(selector: string, choices: { value: number; label: string }[], selected: number) {
@@ -440,13 +499,20 @@ export class SatoruPlayer {
     const v = this.video;
     const scene = this.thumbnails.reduce((last, t, i) => t.time <= v.currentTime ? i : last, -1);
     this.el('.sp-filmstrip').querySelectorAll('button').forEach((button, i) => { button.classList.toggle('sp-scene-current', i === scene); button.setAttribute('aria-current', String(i === scene)); });
-    this.el('.sp-play').innerHTML = icon(v.paused ? 'play' : 'pause'); this.el('.sp-play').setAttribute('aria-label', v.paused ? 'Play' : 'Pause');
+    if (this.lastPaused !== v.paused) {
+      this.lastPaused = v.paused;
+      this.el('.sp-play').innerHTML = icon(v.paused ? 'play' : 'pause');
+      this.el('.sp-play').setAttribute('aria-label', v.paused ? 'Play' : 'Pause');
+      this.showControls();
+    }
     this.el('.sp-current').textContent = time(v.currentTime);
     this.el('.sp-duration').textContent = time(v.duration || 0);
     const seek = this.el<HTMLInputElement>('.sp-seek'); seek.disabled = !Number.isFinite(v.duration) || !v.duration; seek.value = seek.disabled ? '0' : String(v.currentTime / v.duration * 100);
     seek.style.setProperty('--sp-progress', `${seek.value}%`);
     this.el<HTMLInputElement>('.sp-volume').value = String(v.muted ? 0 : v.volume);
-    this.el('.sp-mute').innerHTML = icon(v.muted || v.volume === 0 ? 'mute' : 'volume'); this.el('.sp-mute').setAttribute('aria-label', v.muted ? 'Unmute' : 'Mute');
+    const mute = this.el('.sp-mute'), silent = v.muted || v.volume === 0;
+    if (mute.dataset.silent !== String(silent)) { mute.dataset.silent = String(silent); mute.innerHTML = icon(silent ? 'mute' : 'volume'); }
+    mute.setAttribute('aria-label', v.muted ? 'Unmute' : 'Mute');
   }
   private async fullscreen() {
     try {
@@ -456,6 +522,11 @@ export class SatoruPlayer {
     } catch { this.message('Fullscreen is unavailable in this context.'); }
   }
   private key(event: KeyboardEvent) {
+    this.keyboardNavigation = true; this.hoveringControl = false;
+    if (this.controlsHidden && ['Enter', ' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      event.preventDefault(); this.showControls(); this.focusPrimary(); return;
+    }
+    this.showControls();
     if (this.navigate(event)) return;
     if (event.key === 'Escape') { this.closePanels(); this.focusPrimary(); }
     if ((event.target as HTMLElement).closest('input, select, button') || event.altKey || event.ctrlKey || event.metaKey) return;
