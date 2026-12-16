@@ -330,7 +330,7 @@ test('preview scheduler queues only visible times and revokes evicted blobs', as
     URL.createObjectURL = blob => { live++; maxLive = Math.max(live, maxLive); return create(blob); };
     URL.revokeObjectURL = url => { live--; revoke(url); };
     let done: (() => void) | undefined;
-    const previews = new AutomaticPreviews({ discover: async () => [], frame: async (time: number) => { inFlight++; maxInFlight = Math.max(maxInFlight, inFlight); calls.push(time); await new Promise(resolve => setTimeout(resolve, 2)); inFlight--; return new Blob(['preview'], { type: 'image/jpeg' }); }, update: (_: number[], entries: unknown[], pending: boolean) => { if (!pending && entries.length) done?.(); } });
+    const previews = new AutomaticPreviews({ cacheMaxEntries: 24, discover: async () => [], frame: async (time: number) => { inFlight++; maxInFlight = Math.max(maxInFlight, inFlight); calls.push(time); await new Promise(resolve => setTimeout(resolve, 2)); inFlight--; return new Blob(['preview'], { type: 'image/jpeg' }); }, update: (_: number[], entries: unknown[], pending: boolean) => { if (!pending && entries.length) done?.(); } });
     try {
       for (const anchor of [0, 300, 600, 900, 1200]) await new Promise<void>(resolve => { done = resolve; previews.window(anchor, 7200, 8); });
       const first = calls.slice(0, 8); previews.destroy();
@@ -609,4 +609,69 @@ test('hover window fills eight positions around the pointed slot rather than mov
   });
   for (const window of result.windows) { expect(window.times).toHaveLength(8); expect(window.times[window.slot]).toBe(7080); }
   expect(result.short).toHaveLength(8);
+});
+
+
+test('preview cache reuses the same images after visiting more than 24 other frames', async ({ page }) => {
+  await open(page);
+  const result = await page.evaluate(async () => {
+    const { AutomaticPreviews } = await import('/src/previews.ts');
+    const calls: number[] = []; let entries: any[] = [], done: (() => void) | undefined;
+    const previews = new AutomaticPreviews({ discover: async () => [], frame: async (time: number) => { calls.push(time); return new Blob(['cached-frame']); }, update: (_: number[], frames: any[], pending: boolean) => { entries = frames; if (!pending) done?.(); } });
+    const visit = (anchor: number) => new Promise<void>(resolve => { done = resolve; previews.window(anchor, 7200, 8); });
+    await visit(0); const first = entries.map(frame => frame.src);
+    for (const anchor of [600, 1200, 1800, 2400, 3000, 3600]) await visit(anchor);
+    const beforeReturn = calls.length;
+    await visit(0);
+    const reused = entries.map(frame => frame.src);
+    const afterReturn = calls.length;
+    previews.destroy(); return { first, reused, beforeReturn, afterReturn };
+  });
+  expect(result.beforeReturn).toBe(56);
+  expect(result.afterReturn).toBe(result.beforeReturn);
+  expect(result.reused).toEqual(result.first);
+});
+
+test('preview cache evicts old blobs within its byte budget and frees them on destroy', async ({ page }) => {
+  await open(page);
+  const result = await page.evaluate(async () => {
+    const { AutomaticPreviews } = await import('/src/previews.ts');
+    const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+    const sizes = new Map<string, number>(); let bytes = 0, peak = 0, done: (() => void) | undefined;
+    URL.createObjectURL = blob => { const url = create(blob); sizes.set(url, blob.size); bytes += blob.size; peak = Math.max(peak, bytes); return url; };
+    URL.revokeObjectURL = url => { bytes -= sizes.get(url) || 0; sizes.delete(url); revoke(url); };
+    const previews = new AutomaticPreviews({ cacheMaxBytes: 96, discover: async () => [], frame: async () => new Blob(['12345678']), update: (_: number[], entries: unknown[], pending: boolean) => { if (!pending && entries.length) done?.(); } });
+    try {
+      for (const anchor of [0, 600, 1200, 1800]) await new Promise<void>(resolve => { done = resolve; previews.window(anchor, 7200, 8); });
+      const resident = bytes; previews.destroy(); return { resident, released: bytes, peak };
+    } finally { previews.destroy(); URL.createObjectURL = create; URL.revokeObjectURL = revoke; }
+  });
+  expect(result.resident).toBeLessThanOrEqual(96);
+  expect(result.peak).toBeLessThanOrEqual(104);
+  expect(result.released).toBe(0);
+});
+
+test('only the current preview window finishes in background while playing controls are hidden', async ({ page }) => {
+  test.setTimeout(90000);
+  await open(page);
+  await page.evaluate(async () => {
+    const { FilePreviewReader } = await import('/src/previews.ts');
+    const frame = FilePreviewReader.prototype.frame;
+    (window as any).hiddenPreviewCompletions = 0;
+    FilePreviewReader.prototype.frame = async function(time: number) {
+      await new Promise(resolve => setTimeout(resolve, 650));
+      const blob = await frame.call(this, time);
+      if (blob && document.querySelector('.satoru-player.sp-controls-hidden')) (window as any).hiddenPreviewCompletions++;
+      return blob;
+    };
+  });
+  await apply(page, { autoThumbnails: true, servers: [{ label: 'Principal', src: '/media/clip-1.mkv', type: 'mkv' }] });
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState), { timeout: 30000 }).toBeGreaterThanOrEqual(2);
+  await page.locator('.sp-play').click();
+  await expect(page.locator('.sp-play')).toHaveAttribute('aria-label', 'Pause');
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.satoru-player')).toHaveClass(/sp-controls-hidden/);
+  await expect(page.locator('.sp-scene img[src^="blob:"]')).toHaveCount(8, { timeout: 60000 });
+  expect(await page.evaluate(() => (window as any).hiddenPreviewCompletions)).toBeGreaterThan(0);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.player.getRenderHealth().framesPresented)).toBeGreaterThan(5);
 });

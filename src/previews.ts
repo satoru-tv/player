@@ -120,11 +120,12 @@ export class FilePreviewReader {
   destroy() { this.destroyed = true; this.reset(); }
 }
 
-interface Entry { frame: Thumbnail; owned: boolean }
+interface Entry { frame: Thumbnail; owned: boolean; bytes: number }
 /** Only the current window is queued; no whole-video generateTimeline call. */
 export class AutomaticPreviews {
   private cache = new Map<number, Entry>();
   private failed = new Set<number>();
+  private cacheBytes = 0;
   private desired: number[] = [];
   private running = false;
   private active = true;
@@ -137,6 +138,8 @@ export class AutomaticPreviews {
     frame: (time: number) => Promise<Blob | null>;
     update: (times: number[], entries: (Thumbnail | undefined)[], pending: boolean) => void;
     idle?: () => void;
+    cacheMaxEntries?: number;
+    cacheMaxBytes?: number;
   }) {
     void options.discover(this.abort.signal).then(frames => { if (!this.destroyed) this.metadata = frames; }).catch(() => {}).finally(() => { this.discoveryDone = true; this.pump(); });
   }
@@ -145,6 +148,11 @@ export class AutomaticPreviews {
     const step = Math.max(.001, Math.min(15, duration / count));
     const start = Math.max(0, Math.min(Math.floor(anchor / step) - Math.max(0, Math.min(count - 1, anchorSlot)), Math.max(0, Math.ceil(duration / step) - count)));
     this.desired = Array.from({ length: count }, (_, i) => Math.round(Math.min(duration - .1, (start + i) * step) * 1000) / 1000).filter((time, i, values) => time >= 0 && values.indexOf(time) === i);
+    // Refresh recency on a revisit; publishing never calls the decoder again.
+    for (const time of this.desired) {
+      const entry = this.cache.get(time);
+      if (entry) { this.cache.delete(time); this.cache.set(time, entry); }
+    }
     this.publish(); this.pump();
   }
   setActive(active: boolean) { this.active = active; if (active) this.pump(); else this.options.idle?.(); }
@@ -157,19 +165,19 @@ export class AutomaticPreviews {
         const time = this.desired.find(value => !this.cache.has(value) && !this.failed.has(value));
         if (time === undefined) break;
         let frame = this.metadata.find((item, i) => item.time <= time && time < (item.end ?? this.metadata[i + 1]?.time ?? Infinity));
-        let owned = false;
+        let owned = false, bytes = 0;
         if (frame) frame = { ...frame, time };
         else {
           let blob: Blob | null = null;
           try { blob = await this.options.frame(time); } catch { /* A failed preview must not stop the movie. */ }
           if (this.destroyed) break;
-          if (blob) { frame = { time, src: URL.createObjectURL(blob) }; owned = true; }
+          if (blob) { frame = { time, src: URL.createObjectURL(blob) }; owned = true; bytes = blob.size; }
         }
         if (frame) {
-          this.cache.set(time, { frame, owned });
-          while (this.cache.size > 24) {
+          this.cache.set(time, { frame, owned, bytes }); this.cacheBytes += bytes;
+          while (this.cache.size > Math.max(this.desired.length, this.options.cacheMaxEntries ?? 1024) || this.cacheBytes > (this.options.cacheMaxBytes ?? 32 * 1024 * 1024)) {
             const key = Array.from(this.cache.keys()).find(key => !this.desired.includes(key)); if (key === undefined) break;
-            const entry = this.cache.get(key)!; if (entry.owned) URL.revokeObjectURL(entry.frame.src); this.cache.delete(key);
+            const entry = this.cache.get(key)!; if (entry.owned) URL.revokeObjectURL(entry.frame.src); this.cache.delete(key); this.cacheBytes -= entry.bytes;
           }
         } else { this.failed.add(time); while (this.failed.size > 64) this.failed.delete(this.failed.values().next().value!); }
         this.publish();
@@ -182,6 +190,6 @@ export class AutomaticPreviews {
   destroy() {
     this.destroyed = true; this.abort.abort();
     for (const entry of this.cache.values()) if (entry.owned) URL.revokeObjectURL(entry.frame.src);
-    this.cache.clear(); this.failed.clear(); this.options.idle?.();
+    this.cache.clear(); this.cacheBytes = 0; this.failed.clear(); this.options.idle?.();
   }
 }

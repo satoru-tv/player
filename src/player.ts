@@ -531,7 +531,7 @@ export class SatoruPlayer {
         }
       });
     }
-    const active = !this.controlsHidden && this.visibleInViewport && !document.hidden && !this.root.classList.contains('sp-loading');
+    const active = (!this.controlsHidden || !this.video.paused) && this.visibleInViewport && !document.hidden && !this.root.classList.contains('sp-loading');
     this.automatic.setActive(active);
     if (active) {
       const count = this.root.classList.contains('sp-compact') ? 4 : 8;
@@ -555,7 +555,7 @@ export class SatoruPlayer {
     window.clearTimeout(this.hideTimer);
     if (this.destroyed || this.video.paused || this.hasOpenPanel() || this.draggingControl || this.hoveringControl || this.previewPointerX !== undefined || this.root.classList.contains('sp-loading')) return;
     if (this.root.contains(document.activeElement)) this.root.focus({ preventScroll: true });
-    this.controlsHidden = true; this.root.classList.add('sp-controls-hidden'); this.automatic?.setActive(false);
+    this.controlsHidden = true; this.root.classList.add('sp-controls-hidden'); this.refreshAutomatic();
   }
   private closePanels() {
     for (const name of ['settings', 'server', 'language', 'quality', 'aspect']) this.el(`.sp-${name}-panel`).hidden = true;
