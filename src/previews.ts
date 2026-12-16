@@ -95,6 +95,31 @@ export class HlsPreviewReader {
   destroy() { this.destroyed = true; this.abort.abort(); this.hls?.destroy(); this.video.pause(); this.video.removeAttribute('src'); this.video.load(); }
 }
 
+/** Lazy, independently cancellable software preview decoder on a worker thread. */
+export class FilePreviewReader {
+  private worker?: Worker;
+  private serial = 0;
+  private destroyed = false;
+  private pending?: { id: number; resolve: (blob: Blob | null) => void; timer: number };
+  constructor(private url: string) {}
+  frame(time: number): Promise<Blob | null> {
+    if (this.destroyed || this.pending || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return Promise.resolve(null);
+    if (!this.worker) {
+      this.worker = new Worker(new URL('./preview.worker.ts', import.meta.url), { type: 'module' });
+      this.worker.onmessage = event => { if (event.data.id === this.pending?.id) this.finish(event.data.blob); };
+      this.worker.onerror = () => this.reset();
+    }
+    return new Promise(resolve => {
+      const id = ++this.serial;
+      this.pending = { id, resolve, timer: window.setTimeout(() => this.reset(), 30000) };
+      this.worker!.postMessage({ id, url: this.url, time });
+    });
+  }
+  private finish(blob: Blob | null) { const pending = this.pending; this.pending = undefined; if (pending) { clearTimeout(pending.timer); pending.resolve(blob); } }
+  private reset() { this.worker?.terminate(); this.worker = undefined; this.finish(null); }
+  destroy() { this.destroyed = true; this.reset(); }
+}
+
 interface Entry { frame: Thumbnail; owned: boolean }
 /** Only the current window is queued; no whole-video generateTimeline call. */
 export class AutomaticPreviews {
@@ -103,8 +128,6 @@ export class AutomaticPreviews {
   private desired: number[] = [];
   private running = false;
   private active = true;
-  private decodingAllowed = true;
-  private work?: Promise<void>;
   private destroyed = false;
   private metadata: Thumbnail[] = [];
   private abort = new AbortController();
@@ -125,20 +148,15 @@ export class AutomaticPreviews {
     this.publish(); this.pump();
   }
   setActive(active: boolean) { this.active = active; if (active) this.pump(); else this.options.idle?.(); }
-  /** Image tracks/cache remain usable while the playback decoder owns the device. */
-  setDecodingAllowed(allowed: boolean) { this.decodingAllowed = allowed; if (allowed) this.pump(); }
-  whenIdle(): Promise<void> { return this.work || Promise.resolve(); }
-  private metadataAt(time: number) { return this.metadata.find((item, i) => item.time <= time && time < (item.end ?? this.metadata[i + 1]?.time ?? Infinity)); }
-  private nextTime() { return this.desired.find(time => !this.cache.has(time) && !this.failed.has(time) && (this.decodingAllowed || !!this.metadataAt(time))); }
   private publish() { if (!this.destroyed) this.options.update(this.desired, this.desired.map(time => this.cache.get(time)?.frame), this.desired.some(time => !this.cache.has(time) && !this.failed.has(time))); }
   private pump() {
     if (this.running || this.destroyed || !this.active || !this.discoveryDone) return;
     this.running = true;
-    this.work = (async () => {
+    void (async () => {
       while (!this.destroyed && this.active) {
-        const time = this.nextTime();
+        const time = this.desired.find(value => !this.cache.has(value) && !this.failed.has(value));
         if (time === undefined) break;
-        let frame = this.metadataAt(time);
+        let frame = this.metadata.find((item, i) => item.time <= time && time < (item.end ?? this.metadata[i + 1]?.time ?? Infinity));
         let owned = false;
         if (frame) frame = { ...frame, time };
         else {
@@ -157,7 +175,7 @@ export class AutomaticPreviews {
         this.publish();
       }
     })().finally(() => { this.running = false;
-      if (!this.destroyed && this.active && this.nextTime() !== undefined) queueMicrotask(() => this.pump());
+      if (!this.destroyed && this.active && this.desired.some(time => !this.cache.has(time) && !this.failed.has(time))) queueMicrotask(() => this.pump());
       else this.options.idle?.();
     });
   }

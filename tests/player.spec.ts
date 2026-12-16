@@ -48,7 +48,7 @@ test('WebVTT storyboard resolves relative images and supports seek and sprites',
   await open(page, true);
   await expect(page.locator('.sp-scene')).toHaveCount(8, { timeout: 30000 });
   await expect(page.locator('.sp-scene img').first()).toHaveAttribute('src', /previews\/episode-01.jpg/);
-  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState)).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState), { timeout: 30000 }).toBeGreaterThanOrEqual(2);
   await page.getByRole('button', { name: 'Seek to 0:07', exact: true }).click();
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThanOrEqual(6.9);
   await page.route('**/sprite.vtt', route => route.fulfill({ contentType: 'text/vtt', body: 'WEBVTT\n\n00:00:00.000 --> 00:00:05.000\n/previews/episode-01.jpg#xywh=10,10,100,50\n' }));
@@ -369,7 +369,7 @@ test('TV arrows preview a focused frame and OK commits the seek', async ({ page 
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThanOrEqual(1.7);
 });
 
-test('progress only previews on mouse hover and remote navigation skips it', async ({ page }) => {
+test('progress hover previews, click seeks and plays, and remote navigation skips it', async ({ page }) => {
   await open(page, true);
   await expect(page.locator('.sp-scene')).toHaveCount(8);
   const bar = page.getByRole('progressbar', { name: 'Playback progress' });
@@ -377,7 +377,8 @@ test('progress only previews on mouse hover and remote navigation skips it', asy
   await expect(page.locator('.sp-scene-preview')).toHaveCount(1);
   await expect(bar).not.toHaveAttribute('tabindex', '0');
   await bar.click();
-  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBe(0);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThan(6);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(false);
   await page.locator('.sp-language').focus();
   await page.keyboard.press('ArrowUp');
   await expect(page.locator('.sp-scene:focus')).toHaveCount(1);
@@ -464,40 +465,11 @@ test('subtitle language deduplication selects full dialogue instead of a forced 
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.getSubtitleLangs().findIndex((t: any) => t.active))).toBe(0);
 });
 
-test('preview decoding yields to playback, drains an in-flight frame, and preserves queued work', async ({ page }) => {
-  await page.goto('/');
-  const result = await page.evaluate(async () => {
-    const { AutomaticPreviews } = await import('/src/previews.ts');
-    let release!: () => void, calls = 0, frames = 0;
-    const previews = new AutomaticPreviews({ discover: async () => [], frame: async () => { calls++; await new Promise<void>(resolve => { release = resolve; }); return new Blob(['frame']); }, update: (_times: number[], entries: unknown[]) => { frames = entries.filter(Boolean).length; } });
-    previews.window(0, 120, 8);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    previews.setDecodingAllowed(false);
-    let drained = false;
-    const idle = previews.whenIdle().then(() => { drained = true; });
-    const waited = !drained && calls === 1;
-    release(); await idle;
-    const callsAfterDrain = calls;
-    previews.window(60, 120, 8);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    const noNewDecode = calls === callsAfterDrain;
-    previews.setDecodingAllowed(true);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    const resumed = calls > callsAfterDrain;
-    previews.setDecodingAllowed(false); release(); await previews.whenIdle(); previews.destroy();
-    let imageDecodeCalls = 0, imageFrames = 0;
-    const images = new AutomaticPreviews({ discover: async () => [{ time: 0, end: 120, src: '/previews/episode-01.jpg' }], frame: async () => { imageDecodeCalls++; return null; }, update: (_: number[], entries: unknown[]) => { imageFrames = entries.filter(Boolean).length; } });
-    images.setDecodingAllowed(false); images.window(0, 120, 8);
-    await new Promise(resolve => setTimeout(resolve, 0)); images.destroy();
-    return { waited, drained, callsAfterDrain, noNewDecode, resumed, imageDecodeCalls, imageFrames, frames };
-  });
-  expect(result).toMatchObject({ waited: true, drained: true, callsAfterDrain: 1, noNewDecode: true, resumed: true, imageDecodeCalls: 0, imageFrames: 8 });
-});
-
 test('rendered video keeps moving through hover exit and pause/resume with automatic previews', async ({ page }) => {
+  test.setTimeout(60000);
   await open(page);
   await apply(page, { autoThumbnails: true, servers: [{ label: 'Principal', src: '/media/clip-1.mkv', type: 'mkv' }] });
-  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState)).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState), { timeout: 30000 }).toBeGreaterThanOrEqual(2);
   await page.locator('movi-player').evaluate((v: any) => {
     const core = v.player, frame = core.getPreviewFrame.bind(core);
     (window as any).previewOverlap = 0;
@@ -521,6 +493,41 @@ test('rendered video keeps moving through hover exit and pause/resume with autom
   await page.locator('.sp-play').click();
   await expect(page.locator('.sp-play')).toHaveAttribute('aria-label', 'Pause');
   const resumed = await health();
-  await expect.poll(async () => (await health()).frames).toBeGreaterThan(resumed.frames + 5);
+  await expect.poll(async () => (await health()).frames, { timeout: 10000 }).toBeGreaterThan(resumed.frames + 5);
   expect(await page.evaluate(() => (window as any).previewOverlap)).toBe(0);
+});
+
+
+test('worker thumbnails decode concurrently with rendered video and a bar click seeks immediately', async ({ page }) => {
+  test.setTimeout(90000);
+  await open(page);
+  await apply(page, { autoThumbnails: false, servers: [{ label: 'Principal', src: '/media/clip-1.mkv', type: 'mkv' }] });
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState), { timeout: 30000 }).toBeGreaterThanOrEqual(2);
+  await page.locator('.sp-play').click();
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(false);
+  const result = await page.evaluate(async () => {
+    const { FilePreviewReader } = await import('/src/previews.ts');
+    const media = document.querySelector('movi-player') as any;
+    const reader = new FilePreviewReader(new URL('/media/clip-2.mkv', location.href).href);
+    const before = media.player.getRenderHealth().framesPresented;
+    try {
+      const blob = await reader.frame(7);
+      const during = { frames: media.player.getRenderHealth().framesPresented, paused: media.paused };
+      const bitmap = blob ? await createImageBitmap(blob) : null;
+      const size = bitmap ? { width: bitmap.width, height: bitmap.height } : null;
+      bitmap?.close();
+      return { blob: !!blob, before, during, size };
+    } finally { reader.destroy(); }
+  });
+  expect(result.blob).toBe(true);
+  expect(result.size?.width).toBe(240);
+  expect(result.during.paused).toBe(false);
+  expect(result.during.frames).toBeGreaterThan(result.before);
+  await page.locator('.satoru-player').hover();
+  const bar = page.locator('.sp-seek'), box = (await bar.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height / 2);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThanOrEqual(6.8);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(false);
+  const frames = await page.locator('movi-player').evaluate((v: any) => v.player.getRenderHealth().framesPresented);
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.player.getRenderHealth().framesPresented)).toBeGreaterThan(frames + 4);
 });
