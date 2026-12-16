@@ -102,7 +102,7 @@ test('one-track files hide selectors and JSON can add an external subtitle', asy
   await expect(page.locator('#track-info')).toHaveText('Detectados: 1 audios · 0 subtítulos', { timeout: 30000 });
   await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeHidden();
   await apply(page, { source: { src: '/media/single.mp4', subtitles: [{ src: '/media/es.vtt', label: 'Español externo', language: 'es' }] }, tv: true });
   await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
   await page.locator('.sp-subtitles-list').getByRole('radio', { name: /Español externo/ }).click();
@@ -159,7 +159,7 @@ test('public page has one JSON and Blade Runner, without example selectors', asy
   await expect(page.getByRole('button', { name: 'Servers', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add to watchlist', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Language and subtitles', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeHidden();
   await expect(page.locator('.sp-episode-row')).toBeHidden();
 });
 
@@ -333,4 +333,70 @@ test('preview scheduler queues only visible times and revokes evicted blobs', as
   expect(result.live).toBe(0);
   expect(result.first).toEqual([0, 15, 30, 45, 60, 75, 90, 105]);
   expect(result.count).toBe(40);
+});
+
+test('desktop hover highlights the pointed frame with a time badge and arrow without seeking', async ({ page }) => {
+  await ready(page);
+  const frame = page.getByRole('button', { name: 'Seek to 0:07', exact: true });
+  await frame.hover();
+  await expect(frame).toHaveClass(/sp-scene-preview/);
+  await expect(page.locator('.sp-scene-preview')).toHaveCount(1);
+  await expect(frame.locator('.sp-scene-time')).toHaveText('0:07');
+  expect(await frame.evaluate(el => getComputedStyle(el, '::after').borderTopColor)).toBe('rgb(255, 255, 255)');
+  expect(await page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBe(0);
+  await page.screenshot({ path: 'test-results/refined-hover.png' });
+  await page.mouse.move(0, 0);
+  await expect(frame).not.toHaveClass(/sp-scene-preview/);
+});
+
+test('TV arrows preview a focused frame and OK commits the seek', async ({ page }) => {
+  await ready(page);
+  await page.locator('.sp-scene').first().focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.sp-scene').nth(1)).toBeFocused();
+  await expect(page.locator('.sp-scene').nth(1)).toHaveClass(/sp-scene-preview/);
+  expect(await page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBe(0);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThanOrEqual(1.7);
+});
+
+test('Android-style touch dragging previews first and seeks only on release', async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: 'http://127.0.0.1:3000', hasTouch: true, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage(); await ready(page);
+  const session = await context.newCDPSession(page);
+  const seek = page.getByRole('slider', { name: 'Seek', exact: true });
+  const box = (await seek.boundingBox())!;
+  const point = (fraction: number) => ({ x: box.x + box.width * fraction, y: box.y + box.height / 2, id: 1 });
+  await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(.2)] });
+  await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(.65)] });
+  expect(await page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBe(0);
+  await expect(page.locator('.sp-scene-preview')).toHaveCount(1);
+  await expect(page.locator('.satoru-player')).toHaveAttribute('data-interaction', 'touch');
+  await page.screenshot({ path: 'test-results/refined-touch-preview.png' });
+  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThan(6);
+  await context.close();
+});
+
+test('quality button hides for single-rendition HLS and appears only for real alternatives', async ({ page }) => {
+  await open(page);
+  await apply(page, { source: { src: '/media/hls/stream.m3u8', type: 'hls' } });
+  await expect(page.locator('.satoru-player>video')).toHaveJSProperty('readyState', 4);
+  await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeHidden();
+});
+
+test('flat servers start with the first URL and retain shared presentation on switch', async ({ page }) => {
+  await open(page);
+  await apply(page, { kind: 'movie', title: 'Shared title', metadata: ['2026', 'PG-13'], contentWarnings: ['Violencia'], servers: [
+    { label: 'First', src: '/media/clip-1.mkv', type: 'mkv', metadata: ['1080p'] },
+    { label: 'Second', src: '/media/clip-3.mkv', type: 'mkv', metadata: ['720p'] }
+  ] });
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /clip-1.mkv$/);
+  await expect(page.locator('.sp-title')).toHaveText('Shared title');
+  await expect(page.locator('.sp-metadata')).toHaveText('2026PG-13Violencia');
+  await page.locator('.sp-servers').click();
+  await page.getByRole('button', { name: 'Second · 720p', exact: true }).click();
+  await expect(page.locator('movi-player')).toHaveAttribute('src', /clip-3.mkv$/);
+  await expect(page.locator('.sp-title')).toHaveText('Shared title');
+  await expect(page.locator('.sp-metadata')).not.toContainText('720p');
 });

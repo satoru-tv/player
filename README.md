@@ -36,25 +36,27 @@ await player.configure(config); // parsed JSON object
 {
   "kind": "movie",
   "tv": true,
-  "source": {
-    "src": "https://your-cdn.example/movie.mkv",
-    "type": "mkv",
-    "title": "My movie",
-    "titleLogo": "https://your-cdn.example/logo.png",
-    "poster": "https://your-cdn.example/poster.jpg",
-    "metadata": ["2026", "HD", "5.1", "PG-13"],
-    "thumbnailVtt": "https://your-cdn.example/storyboard.vtt"
-  },
+  "watchlist": true,
+  "logo": "https://your-cdn.example/logo.png",
+  "title": "My movie",
+  "poster": "https://your-cdn.example/poster.jpg",
+  "metadata": ["2026", "1h 40m", "PG-13"],
+  "contentWarnings": ["Violence", "Smoking"],
   "servers": [
     {
       "label": "Primary",
-      "source": {"src": "https://your-cdn.example/movie.mkv", "title": "My movie"}
+      "src": "https://your-cdn.example/movie.mkv",
+      "type": "mkv",
+      "metadata": ["1080p", "5.1"],
+      "thumbnailVtt": "https://your-cdn.example/storyboard.vtt"
     }
   ]
 }
 ```
 
-Source `type` is optional (`auto`, `mkv`, `mp4`, `hls`). Set `hls` for extensionless manifest URLs. Relative asset URLs resolve against the host page. `titleLogo`, `poster`, `metadata`, and `thumbnailVtt` are optional. Logo images fall back to the accessible title if loading fails. Metadata badges are supplied by your app; they do not change the actual codec, channel count, or quality.
+The first server starts playback. Each server directly contains its playable URL, optional type, technical metadata, subtitles and thumbnail data. General title/logo/poster, metadata and content warnings stay at the top level and persist when switching servers. Server metadata appears in the server menu, not the title header. The format is never automatically shown in the header. `logo` takes priority; optional `title` is its fallback. Neither is required. Content warnings are supplied by your app, not inferred from the video. Legacy `source` and nested server `source` inputs remain accepted for existing integrations.
+
+Server `type` is optional (`auto`, `mkv`, `mp4`, `hls`). Use `hls` for extensionless manifest URLs. Relative URLs resolve against the page.
 
 Use `kind: "movie"` for films; episode navigation is rejected on movies. For a series, use `kind: "series"` with one of these two navigation forms:
 
@@ -75,7 +77,7 @@ Episode buttons sit directly above the frame strip inside the bottom control gro
 
 Embedded and external subtitles can be selected from the same menu. Standard WebVTT timestamps with and without hours are normalized for Movi 0.4.1.
 
-For external subtitles on direct files, add `source.subtitles: [{ "src": "https://your-cdn.example/en.vtt", "label": "English", "language": "en" }]`. Embedded tracks do not need to be listed in JSON: the engine detects them in the media. The combined language/subtitle panel and quality panel use real track options. The quality control stays visible but disabled when the source has no quality ladder; the language menu shows the actual audio tracks, including a single track. No subtitles hides their section.
+For external subtitles on direct files, add `source.subtitles: [{ "src": "https://your-cdn.example/en.vtt", "label": "English", "language": "en" }]`. Embedded tracks do not need to be listed in JSON: the engine detects them in the media. The combined language/subtitle panel and quality panel use real track options. The quality control is hidden unless at least two renditions are available; the language menu shows the actual audio tracks, including a single track. No subtitles hides their section.
 
 ## WebVTT thumbnails and sprites
 
@@ -143,3 +145,5 @@ Clicking outside an open language, quality, server, or settings panel closes it 
 The top-right image-fit icon opens Fit (`contain`, whole image), Fill (`cover`, fill with cropping), Stretch (`fill`, distort to fit), and Zoom (enlarged crop). Movi receives its corresponding `objectFit` mode; native HLS uses CSS object-fit and a 1.2× scale for Zoom. Optional JSON `aspect: "fit" | "fill" | "stretch" | "zoom"` sets the initial selection. Aspect changes do not seek or reload the source, and menu dismissal/remote navigation work like the other panels.
 
 A manual Chromium check also generated the first automatic thumbnail from the supplied Gofile movie while main playback remained paused at 0:00; the visible window contained eight targets from 0:00 to 1:45. Requests used file byte ranges rather than a whole-file download. Third-party URL availability remains outside the player.
+
+Timeline previews use compact timestamp badges and a downward pointer on the hovered/focused frame. Mouse hover previews without seeking; remote OK commits; touch dragging previews and seeks on release.

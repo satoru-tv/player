@@ -1,10 +1,16 @@
 import type { Source } from './player';
 
 export interface PlayerConfig {
-  source: Source;
+  /** Legacy input; normalized internally from the first server. */
+  source?: Source;
+  title?: string;
+  logo?: string;
+  poster?: string;
+  metadata?: string[];
+  contentWarnings?: string[];
   kind?: 'movie' | 'series';
   series?: { previous?: Source; next?: Source; episodes?: Source[]; index?: number };
-  servers?: { label: string; source: Source }[];
+  servers?: (Partial<Source> & { label: string; source?: Source })[];
   episodes?: Source[];
   episodeIndex?: number;
   tv?: boolean;
@@ -41,9 +47,15 @@ function source(value: unknown, path: string) {
     }
   }
 }
-export function parseConfig(value: unknown): PlayerConfig {
+export function parseConfig(value: unknown): PlayerConfig & { source: Source; servers?: { label: string; source: Source }[] } {
   if (!record(value)) throw new Error('La configuración debe ser un objeto JSON.');
-  source(value.source, 'source');
+  const modern = value.source === undefined;
+  if (modern && (!Array.isArray(value.servers) || !value.servers.length)) throw new Error('servers debe contener al menos un servidor.');
+  for (const key of ['title', 'logo', 'poster']) if (value[key] !== undefined && typeof value[key] !== 'string') throw new Error(`${key}: se requiere texto.`);
+  for (const key of ['logo', 'poster']) if (value[key]) url(value[key], key);
+  for (const key of ['metadata', 'contentWarnings']) if (value[key] !== undefined && (!Array.isArray(value[key]) || !value[key].every(v => typeof v === 'string'))) throw new Error(`${key}: usa una lista de textos.`);
+  const presentation = modern ? { title: value.title, titleLogo: value.logo, poster: value.poster, metadata: [...(value.metadata as string[] || []), ...(value.contentWarnings as string[] || [])] } : undefined;
+  if (!modern) source(value.source, 'source');
   if (value.autoThumbnails !== undefined && typeof value.autoThumbnails !== 'boolean') throw new Error('autoThumbnails debe ser true o false.');
   if (value.aspect !== undefined && !['fit', 'fill', 'stretch', 'zoom'].includes(String(value.aspect))) throw new Error('aspect debe ser fit, fill, stretch o zoom.');
   if (value.kind !== undefined && !['movie', 'series'].includes(String(value.kind))) throw new Error('kind debe ser movie o series.');
@@ -64,12 +76,18 @@ export function parseConfig(value: unknown): PlayerConfig {
   if (value.tv !== undefined && typeof value.tv !== 'boolean') throw new Error('tv debe ser true o false.');
   if (value.servers !== undefined) {
     if (!Array.isArray(value.servers)) throw new Error('servers debe ser una lista.');
-    value.servers.forEach((server, i) => { if (!record(server) || typeof server.label !== 'string') throw new Error(`servers[${i}]: requiere label y source.`); source(server.source, `servers[${i}].source`); });
+    value.servers = value.servers.map((server, i) => {
+      if (!record(server) || typeof server.label !== 'string') throw new Error(`servers[${i}]: requiere label y src.`);
+      const playable = server.source ?? server;
+      source(playable, `servers[${i}]`);
+      return { ...server, source: { ...(playable as object), ...presentation } };
+    });
+    if (modern) value.source = (value.servers as {source: Source}[])[0].source;
   }
   if (value.episodes !== undefined) {
     if (!Array.isArray(value.episodes)) throw new Error('episodes debe ser una lista.');
     value.episodes.forEach((episode, i) => source(episode, `episodes[${i}]`));
   }
   if (value.episodeIndex !== undefined && (!Number.isInteger(value.episodeIndex) || Number(value.episodeIndex) < 0 || !Array.isArray(value.episodes) || Number(value.episodeIndex) >= value.episodes.length)) throw new Error('episodeIndex no corresponde a un episodio.');
-  return { ...value, kind: value.kind ?? (value.series || value.episodes ? 'series' : 'movie') } as unknown as PlayerConfig;
+  return { ...value, kind: value.kind ?? (value.series || value.episodes ? 'series' : 'movie') } as unknown as PlayerConfig & { source: Source; servers?: { label: string; source: Source }[] };
 }
