@@ -383,6 +383,8 @@ test('progress hover previews, click seeks and plays, and remote navigation skip
   await page.keyboard.press('ArrowUp');
   await expect(page.locator('.sp-scene:focus')).toHaveCount(1);
   await page.locator('.sp-language').focus();
+  await expect(page.locator('.sp-language')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(page.locator('.sp-language')).toHaveCSS('color', 'rgb(17, 17, 17)');
   const style = await page.locator('.sp-language').evaluate(el => { const s = getComputedStyle(el); return { background: s.backgroundColor, color: s.color, outline: s.outlineStyle, shadow: s.boxShadow, transform: s.transform }; });
   expect(style).toEqual({background:'rgb(255, 255, 255)',color:'rgb(17, 17, 17)',outline:'none',shadow:'none',transform:'none'});
 });
@@ -674,4 +676,40 @@ test('only the current preview window finishes in background while playing contr
   await expect(page.locator('.sp-scene img[src^="blob:"]')).toHaveCount(8, { timeout: 60000 });
   expect(await page.evaluate(() => (window as any).hiddenPreviewCompletions)).toBeGreaterThan(0);
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.player.getRenderHealth().framesPresented)).toBeGreaterThan(5);
+});
+
+
+test('mouse hover fills every control and menu option white in browser mode while frames remain visible', async ({ page }) => {
+  await ready(page, true);
+  await page.locator('#remote').click();
+  await expect(page.locator('.satoru-player')).not.toHaveClass(/sp-tv/);
+  await expect(page.locator('.sp-filmstrip')).toBeVisible();
+  for (const selector of ['.sp-back', '.sp-favorite', '.sp-servers', '.sp-aspect', '.sp-settings', '.sp-play', '.sp-previous', '.sp-next', '.sp-language', '.sp-fullscreen']) {
+    const button = page.locator(selector);
+    await button.hover();
+    await expect(button).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(button).toHaveCSS('color', 'rgb(17, 17, 17)');
+    await expect(button).toHaveCSS('transform', 'none');
+  }
+  await page.locator('.sp-language').click();
+  const audio = page.locator('.sp-audio-list button').first();
+  await audio.hover();
+  await expect(audio).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(audio).toHaveCSS('color', 'rgb(17, 17, 17)');
+  await page.locator('.sp-servers').click();
+  const server = page.locator('.sp-server-list button').first();
+  await server.hover();
+  await expect(server).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await page.locator('.sp-aspect').click();
+  const fit = page.locator('[data-aspect=fill]');
+  await fit.hover();
+  await expect(fit).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(fit).toHaveCSS('color', 'rgb(17, 17, 17)');
+  await page.keyboard.press('Escape');
+  await page.locator('.sp-scene').nth(3).hover();
+  await expect(page.locator('.sp-scene').nth(3).locator('.sp-scene-time')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(page.locator('.sp-scene')).toHaveCount(8);
+  await page.screenshot({ path: 'test-results/smooth-browser-hover.png' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(page.locator('.sp-language')).toHaveCSS('transition-duration', '0s');
 });
