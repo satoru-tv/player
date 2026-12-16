@@ -82,6 +82,8 @@ export class SatoruPlayer {
   private automatic?: AutomaticPreviews;
   private previewReader?: HlsPreviewReader;
   private source?: Source;
+  private playRequest = 0;
+  private preparingPlayback = false;
   private autoThumbnails = true;
   private visibleInViewport = true;
   private viewportObserver: IntersectionObserver;
@@ -336,6 +338,7 @@ export class SatoruPlayer {
   async load(source: Source): Promise<void> {
     if (this.destroyed) return;
     const generation = ++this.generation;
+    ++this.playRequest; this.preparingPlayback = false;
     this.root.classList.add('sp-not-started');
     this.automatic?.destroy(); this.automatic = undefined; this.previewReader?.destroy(); this.previewReader = undefined;
     window.clearTimeout(this.touchPreviewTimer); this.highlightedTime = undefined; this.pendingTouchSeek = undefined; this.previewRangeSupported = true; this.previewWindowKey = ''; this.previewAnchor = undefined; this.explicitPreviews = !!source.thumbnails?.length; this.previewMetadataPending = !!source.thumbnailVtt; this.source = undefined; this.el('.sp-filmstrip').dataset.automatic = 'false';
@@ -499,6 +502,7 @@ export class SatoruPlayer {
       });
     }
     const active = !this.controlsHidden && this.visibleInViewport && !document.hidden && !this.root.classList.contains('sp-loading');
+    this.automatic.setDecodingAllowed(this.video.paused && !this.video.seeking && !this.preparingPlayback);
     this.automatic.setActive(active);
     if (active) this.automatic.window(Number.isFinite(anchor) ? anchor : 0, duration, this.root.classList.contains('sp-compact') ? 4 : 8);
   }
@@ -563,9 +567,21 @@ export class SatoruPlayer {
     }).filter(item => item.forward > 8).sort((a, b) => a.score - b.score);
     ranked[0]?.el.focus(); return true;
   }
-  async play() { try { await this.video.play(); } catch (error) { if ((error as DOMException).name !== 'AbortError') this.message('Press play to start. If playback fails, check the source format.'); } }
-  pause() { this.video.pause(); }
-  async toggle() { if (!this.video.currentSrc && !this.hls) return; if (this.video.paused) await this.play(); else this.pause(); }
+  async play() {
+    const request = ++this.playRequest, media = this.video;
+    this.preparingPlayback = true;
+    // A second hardware decoder can strand the playing picture while the audio
+    // clock keeps advancing. Finish one in-flight preview before starting video,
+    // then use cached/advertised images until playback is paused again.
+    this.automatic?.setDecodingAllowed(false);
+    await this.automatic?.whenIdle();
+    if (request !== this.playRequest || media !== this.video || this.destroyed) return;
+    try { await media.play(); }
+    catch (error) { if (request === this.playRequest && (error as DOMException).name !== 'AbortError') this.message('Press play to start. If playback fails, check the source format.'); }
+    finally { if (request === this.playRequest) { this.preparingPlayback = false; this.refreshAutomatic(); } }
+  }
+  pause() { ++this.playRequest; this.preparingPlayback = false; this.video.pause(); this.refreshAutomatic(); }
+  async toggle() { if (!this.video.currentSrc && !this.hls) return; if (this.preparingPlayback) this.pause(); else if (this.video.paused) await this.play(); else this.pause(); }
   destroy() { window.clearTimeout(this.hideTimer); window.clearTimeout(this.touchPreviewTimer); this.destroyed = true; ++this.generation; this.abort.abort(); this.observer.disconnect(); this.viewportObserver.disconnect(); this.automatic?.destroy(); this.previewReader?.destroy(); this.hls?.destroy(); this.video.pause(); this.video.removeAttribute('src'); this.mediaAbort.abort(); this.subtitleUrls.forEach(url => URL.revokeObjectURL(url)); this.video.remove(); this.root.remove(); }
   private message(message: string) {
     const loading = /loading|buffering|cargando|preparando|taking (?:too )?long|check your connection|read timeout|timed out|timeout at \d+/i.test(message);

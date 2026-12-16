@@ -103,6 +103,8 @@ export class AutomaticPreviews {
   private desired: number[] = [];
   private running = false;
   private active = true;
+  private decodingAllowed = true;
+  private work?: Promise<void>;
   private destroyed = false;
   private metadata: Thumbnail[] = [];
   private abort = new AbortController();
@@ -123,15 +125,20 @@ export class AutomaticPreviews {
     this.publish(); this.pump();
   }
   setActive(active: boolean) { this.active = active; if (active) this.pump(); else this.options.idle?.(); }
+  /** Image tracks/cache remain usable while the playback decoder owns the device. */
+  setDecodingAllowed(allowed: boolean) { this.decodingAllowed = allowed; if (allowed) this.pump(); }
+  whenIdle(): Promise<void> { return this.work || Promise.resolve(); }
+  private metadataAt(time: number) { return this.metadata.find((item, i) => item.time <= time && time < (item.end ?? this.metadata[i + 1]?.time ?? Infinity)); }
+  private nextTime() { return this.desired.find(time => !this.cache.has(time) && !this.failed.has(time) && (this.decodingAllowed || !!this.metadataAt(time))); }
   private publish() { if (!this.destroyed) this.options.update(this.desired, this.desired.map(time => this.cache.get(time)?.frame), this.desired.some(time => !this.cache.has(time) && !this.failed.has(time))); }
   private pump() {
     if (this.running || this.destroyed || !this.active || !this.discoveryDone) return;
     this.running = true;
-    void (async () => {
+    this.work = (async () => {
       while (!this.destroyed && this.active) {
-        const time = this.desired.find(value => !this.cache.has(value) && !this.failed.has(value));
+        const time = this.nextTime();
         if (time === undefined) break;
-        let frame = this.metadata.find((item, i) => item.time <= time && time < (item.end ?? this.metadata[i + 1]?.time ?? Infinity));
+        let frame = this.metadataAt(time);
         let owned = false;
         if (frame) frame = { ...frame, time };
         else {
@@ -150,7 +157,7 @@ export class AutomaticPreviews {
         this.publish();
       }
     })().finally(() => { this.running = false;
-      if (!this.destroyed && this.active && this.desired.some(time => !this.cache.has(time) && !this.failed.has(time))) queueMicrotask(() => this.pump());
+      if (!this.destroyed && this.active && this.nextTime() !== undefined) queueMicrotask(() => this.pump());
       else this.options.idle?.();
     });
   }

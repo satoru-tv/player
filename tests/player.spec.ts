@@ -463,3 +463,64 @@ test('subtitle language deduplication selects full dialogue instead of a forced 
   await spanish.click();
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.getSubtitleLangs().findIndex((t: any) => t.active))).toBe(0);
 });
+
+test('preview decoding yields to playback, drains an in-flight frame, and preserves queued work', async ({ page }) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { AutomaticPreviews } = await import('/src/previews.ts');
+    let release!: () => void, calls = 0, frames = 0;
+    const previews = new AutomaticPreviews({ discover: async () => [], frame: async () => { calls++; await new Promise<void>(resolve => { release = resolve; }); return new Blob(['frame']); }, update: (_times: number[], entries: unknown[]) => { frames = entries.filter(Boolean).length; } });
+    previews.window(0, 120, 8);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    previews.setDecodingAllowed(false);
+    let drained = false;
+    const idle = previews.whenIdle().then(() => { drained = true; });
+    const waited = !drained && calls === 1;
+    release(); await idle;
+    const callsAfterDrain = calls;
+    previews.window(60, 120, 8);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const noNewDecode = calls === callsAfterDrain;
+    previews.setDecodingAllowed(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const resumed = calls > callsAfterDrain;
+    previews.setDecodingAllowed(false); release(); await previews.whenIdle(); previews.destroy();
+    let imageDecodeCalls = 0, imageFrames = 0;
+    const images = new AutomaticPreviews({ discover: async () => [{ time: 0, end: 120, src: '/previews/episode-01.jpg' }], frame: async () => { imageDecodeCalls++; return null; }, update: (_: number[], entries: unknown[]) => { imageFrames = entries.filter(Boolean).length; } });
+    images.setDecodingAllowed(false); images.window(0, 120, 8);
+    await new Promise(resolve => setTimeout(resolve, 0)); images.destroy();
+    return { waited, drained, callsAfterDrain, noNewDecode, resumed, imageDecodeCalls, imageFrames, frames };
+  });
+  expect(result).toMatchObject({ waited: true, drained: true, callsAfterDrain: 1, noNewDecode: true, resumed: true, imageDecodeCalls: 0, imageFrames: 8 });
+});
+
+test('rendered video keeps moving through hover exit and pause/resume with automatic previews', async ({ page }) => {
+  await open(page);
+  await apply(page, { autoThumbnails: true, servers: [{ label: 'Principal', src: '/media/clip-1.mkv', type: 'mkv' }] });
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState)).toBeGreaterThanOrEqual(2);
+  await page.locator('movi-player').evaluate((v: any) => {
+    const core = v.player, frame = core.getPreviewFrame.bind(core);
+    (window as any).previewOverlap = 0;
+    core.getPreviewFrame = (...args: any[]) => { if (!v.paused) (window as any).previewOverlap++; return frame(...args); };
+  });
+  await page.locator('.sp-play').click();
+  await expect(page.locator('.sp-play')).toHaveAttribute('aria-label', 'Pause');
+  const health = () => page.locator('movi-player').evaluate((v: any) => ({ frames: v.player.getRenderHealth()?.framesPresented ?? 0, time: v.currentTime }));
+  const before = await health();
+  const bar = page.locator('.sp-seek');
+  for (const position of [0.9, 0.2, 0.8, 0.4]) {
+    const box = (await bar.boundingBox())!;
+    await page.mouse.move(box.x + box.width * position, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.move(0, 0);
+  }
+  await expect.poll(async () => (await health()).frames).toBeGreaterThan(before.frames + 5);
+  await expect.poll(async () => (await health()).time).toBeGreaterThan(before.time + 0.3);
+  await page.locator('.satoru-player').hover();
+  await page.locator('.sp-play').click();
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(true);
+  await page.locator('.sp-play').click();
+  await expect(page.locator('.sp-play')).toHaveAttribute('aria-label', 'Pause');
+  const resumed = await health();
+  await expect.poll(async () => (await health()).frames).toBeGreaterThan(resumed.frames + 5);
+  expect(await page.evaluate(() => (window as any).previewOverlap)).toBe(0);
+});
