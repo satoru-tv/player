@@ -4,7 +4,6 @@
   "watchlist": true,
   "title": "Blade Runner 2049",
   "metadata": [
-    "2017",
     "2h 44m",
     "R"
   ],
@@ -22,5 +21,9 @@
         "1080p"
       ]
     }
-  ]
+  ],
+  "logo": "/branding/blade-runner-logo.svg",
+  "poster": "/branding/blade-runner-backdrop.jpg",
+  "year": 2017,
+  "startTime": 0
 }

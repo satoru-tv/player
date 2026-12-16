@@ -400,3 +400,20 @@ test('flat servers start with the first URL and retain shared presentation on sw
   await expect(page.locator('.sp-title')).toHaveText('Shared title');
   await expect(page.locator('.sp-metadata')).not.toContainText('720p');
 });
+
+test('logo and backdrop remain before first playback, metadata badges match, and resume starts at supplied time', async ({ page }) => {
+  await open(page);
+  await apply(page, { title: 'Fallback title', logo: '/branding/blade-runner-logo.svg', poster: '/branding/blade-runner-backdrop.jpg', year: 2017, startTime: 5, metadata: ['R'], contentWarnings: ['Violencia'], servers: [{ label: 'Principal', src: '/media/clip-1.mkv', type: 'mkv' }] });
+  await expect(page.locator('.sp-title-logo')).toBeVisible();
+  await expect(page.locator('.sp-title')).toBeHidden();
+  await expect(page.locator('.sp-poster')).toBeVisible();
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThanOrEqual(4.9);
+  await expect(page.locator('.sp-metadata')).toHaveText('2017RViolencia');
+  const badges = await page.locator('.sp-metadata span').evaluateAll(nodes => nodes.map(n => { const s = getComputedStyle(n); return [s.backgroundColor, s.borderRadius, s.borderTopWidth]; }));
+  expect(badges[0]).toEqual(badges[2]);
+  await page.locator('.sp-play').click();
+  await expect(page.locator('.sp-poster')).toBeHidden();
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThan(5);
+  await page.locator('.sp-play').click();
+  await expect(page.locator('.sp-poster')).toBeHidden();
+});

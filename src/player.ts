@@ -9,7 +9,7 @@ export type { PlayerConfig } from './config';
 
 export interface Subtitle { src: string; label: string; language: string; default?: boolean }
 export interface Thumbnail { time: number; end?: number; src: string; xywh?: [number, number, number, number] }
-export interface Source { src: string; type?: 'auto' | 'hls' | 'mp4' | 'mkv'; title?: string; metadata?: string[]; poster?: string; titleLogo?: string; thumbnails?: Thumbnail[]; thumbnailVtt?: string; subtitles?: Subtitle[] }
+export interface Source { startTime?: number; src: string; type?: 'auto' | 'hls' | 'mp4' | 'mkv'; title?: string; metadata?: string[]; poster?: string; titleLogo?: string; thumbnails?: Thumbnail[]; thumbnailVtt?: string; subtitles?: Subtitle[] }
 export interface PlayerOptions { source?: Source; wasmUrl?: string; onTracks?: (tracks: { audio: number; subtitles: number }) => void; tv?: boolean; onPreviousEpisode?: () => void; onNextEpisode?: () => void; servers?: { label: string; source: Source }[]; onFavorite?: (favorite: boolean) => void; autoplay?: boolean; onBack?: () => void; onError?: (message: string) => void }
 interface NativeAudioTrack { id: string; label: string; language: string; enabled: boolean }
 interface NativeAudioTracks extends EventTarget { length: number; [index: number]: NativeAudioTrack }
@@ -93,6 +93,7 @@ export class SatoruPlayer {
     this.root.setAttribute('aria-label', 'Video player');
     this.root.innerHTML = `
       <video playsinline preload="metadata"></video>
+      <img class="sp-poster" alt="" hidden>
       <div class="sp-surface" aria-hidden="true"></div>
       <div class="sp-empty"><span class="sp-orbit">${icon('play')}</span><strong>Your next frame starts here.</strong><span>Load a video to start watching</span></div>
       <div class="sp-top">
@@ -265,6 +266,7 @@ export class SatoruPlayer {
   private bindMedia() {
     this.mediaAbort.abort(); this.mediaAbort = new AbortController();
     const listen = (target: EventTarget, event: string, fn: EventListener) => target.addEventListener(event, fn, { signal: this.mediaAbort.signal });
+    listen(this.media, 'playing', () => { this.el('.sp-poster').hidden = true; this.root.classList.remove('sp-before-play'); });
     for (const event of ['timeupdate', 'durationchange', 'play', 'pause', 'ended', 'volumechange', 'loadedmetadata']) listen(this.media, event, () => this.render());
     for (const event of ['trackschange', 'audiotrackchange', 'subtitletrackchange', 'loadedmetadata']) listen(this.media, event, () => { this.syncAudio(); this.syncSubtitles(); this.render(); });
     listen(this.media, 'linearmode', () => { this.previewRangeSupported = false; });
@@ -328,6 +330,10 @@ export class SatoruPlayer {
     const generation = ++this.generation;
     this.automatic?.destroy(); this.automatic = undefined; this.previewReader?.destroy(); this.previewReader = undefined;
     window.clearTimeout(this.touchPreviewTimer); this.highlightedTime = undefined; this.pendingTouchSeek = undefined; this.previewRangeSupported = true; this.previewWindowKey = ''; this.previewAnchor = undefined; this.explicitPreviews = !!source.thumbnails?.length; this.previewMetadataPending = !!source.thumbnailVtt; this.source = undefined; this.el('.sp-filmstrip').dataset.automatic = 'false';
+    const poster = this.el<HTMLImageElement>('.sp-poster');
+    poster.hidden = !source.poster; poster.onerror = () => { poster.hidden = true; this.root.classList.remove('sp-before-play'); };
+    if (source.poster) poster.src = source.poster; else poster.removeAttribute('src');
+    this.root.classList.toggle('sp-before-play', !!source.poster);
     this.lastPaused = undefined; this.showControls();
     this.hls?.destroy(); this.hls = undefined;
     this.mediaAbort.abort();
@@ -387,6 +393,7 @@ export class SatoruPlayer {
         this.media.append(track);
       }
     this.root.prepend(this.media); this.bindMedia(); this.applyAspect(); this.source = source;
+    if (source.startTime) this.media.addEventListener('loadedmetadata', () => { if (generation === this.generation && Number.isFinite(this.video.duration)) this.video.currentTime = Math.min(source.startTime!, Math.max(0, this.video.duration - 0.1)); }, { once: true, signal: this.mediaAbort.signal });
     this.video.poster = source.poster || '';
     if (!isHls && source.subtitles?.length) this.video.crossOrigin = 'anonymous';
     else this.video.removeAttribute('crossorigin');

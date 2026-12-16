@@ -6,6 +6,8 @@ export interface PlayerConfig {
   title?: string;
   logo?: string;
   poster?: string;
+  year?: number;
+  startTime?: number;
   metadata?: string[];
   contentWarnings?: string[];
   kind?: 'movie' | 'series';
@@ -54,7 +56,9 @@ export function parseConfig(value: unknown): PlayerConfig & { source: Source; se
   for (const key of ['title', 'logo', 'poster']) if (value[key] !== undefined && typeof value[key] !== 'string') throw new Error(`${key}: se requiere texto.`);
   for (const key of ['logo', 'poster']) if (value[key]) url(value[key], key);
   for (const key of ['metadata', 'contentWarnings']) if (value[key] !== undefined && (!Array.isArray(value[key]) || !value[key].every(v => typeof v === 'string'))) throw new Error(`${key}: usa una lista de textos.`);
-  const presentation = modern ? { title: value.title, titleLogo: value.logo, poster: value.poster, metadata: [...(value.metadata as string[] || []), ...(value.contentWarnings as string[] || [])] } : undefined;
+  if (value.year !== undefined && (!Number.isInteger(value.year) || Number(value.year) < 1888 || Number(value.year) > 9999)) throw new Error('year debe ser un año válido.');
+  if (value.startTime !== undefined && (typeof value.startTime !== 'number' || !Number.isFinite(value.startTime) || value.startTime < 0)) throw new Error('startTime debe ser un número de segundos positivo.');
+  const presentation = modern ? { title: value.title, titleLogo: value.logo, poster: value.poster, startTime: value.startTime, metadata: [...(value.year !== undefined ? [String(value.year)] : []), ...(value.metadata as string[] || []), ...(value.contentWarnings as string[] || [])] } : undefined;
   if (!modern) source(value.source, 'source');
   if (value.autoThumbnails !== undefined && typeof value.autoThumbnails !== 'boolean') throw new Error('autoThumbnails debe ser true o false.');
   if (value.aspect !== undefined && !['fit', 'fill', 'stretch', 'zoom'].includes(String(value.aspect))) throw new Error('aspect debe ser fit, fill, stretch o zoom.');

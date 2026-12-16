@@ -39,8 +39,10 @@ await player.configure(config); // parsed JSON object
   "watchlist": true,
   "logo": "https://your-cdn.example/logo.png",
   "title": "My movie",
-  "poster": "https://your-cdn.example/poster.jpg",
-  "metadata": ["2026", "1h 40m", "PG-13"],
+  "poster": "https://your-cdn.example/backdrop.jpg",
+  "year": 2026,
+  "startTime": 0,
+  "metadata": ["1h 40m", "PG-13"],
   "contentWarnings": ["Violence", "Smoking"],
   "servers": [
     {
@@ -147,3 +149,5 @@ The top-right image-fit icon opens Fit (`contain`, whole image), Fill (`cover`, 
 A manual Chromium check also generated the first automatic thumbnail from the supplied Gofile movie while main playback remained paused at 0:00; the visible window contained eight targets from 0:00 to 1:45. Requests used file byte ranges rather than a whole-file download. Third-party URL availability remains outside the player.
 
 Timeline previews use compact timestamp badges and a downward pointer on the hovered/focused frame. Mouse hover previews without seeking; remote OK commits; touch dragging previews and seeks on release.
+
+`year` is an optional integer rendered with the same bordered translucent badge as every metadata item and content warning. `poster` is a landscape backdrop URL, held above decoded frames until the first `playing` event; pausing later does not restore it. Optional `startTime` is a nonnegative number of seconds applied after metadata loads, so the first Play continues there. Your application persists and supplies the saved position; the player does not automatically store viewing history. The demo logo is a local typographic SVG and can be replaced with your own logo URL.
