@@ -18,6 +18,21 @@ const time = (seconds: number) => !Number.isFinite(seconds) ? 'LIVE' : seconds >
 
 const languageName = (value?: string) => { if (!value) return ''; try { return new Intl.DisplayNames(['es'], { type: 'language' }).of(({ spa: 'es', eng: 'en', fra: 'fr', deu: 'de', por: 'pt', jpn: 'ja' } as Record<string, string>)[value] || value) || value; } catch { return value; } };
 
+const trackLanguage = (track: object) => {
+  const t = track as { language?: string; lang?: string; name?: string; label?: string };
+  const code = t.language || t.lang;
+  let name = code && !['und', 'unknown'].includes(code.toLowerCase()) ? languageName(code) : '';
+  if (!name) {
+    const label = t.name || t.label || '';
+    const known = label.match(/español|spanish|castellano|inglés|english|français|french|japanese|japonés|portugu[eê]s|german|alemán/i)?.[0].toLowerCase();
+    const codes: Record<string, string> = { español:'es', spanish:'es', castellano:'es', inglés:'en', english:'en', français:'fr', french:'fr', japanese:'ja', japonés:'ja', portugues:'pt', português:'pt', german:'de', alemán:'de' };
+    name = known ? languageName(codes[known] || known) : 'Idioma no identificado';
+  }
+  return name.charAt(0).toLocaleUpperCase('es') + name.slice(1);
+};
+
+const limitedSubtitle = (track: { forced?: boolean; name?: string; label?: string; kind?: string }) => !!track.forced || /forc|mínim|minim|signs|songs|foreign/i.test(track.name || track.label || '') || track.kind === 'forced';
+
 const icon = (name: string) => {
   const paths: Record<string, string> = {
     aspect: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="m8 9-3 3 3 3m8-6 3 3-3 3"/>',
@@ -259,7 +274,7 @@ export class SatoruPlayer {
   private bindMedia() {
     this.mediaAbort.abort(); this.mediaAbort = new AbortController();
     const listen = (target: EventTarget, event: string, fn: EventListener) => target.addEventListener(event, fn, { signal: this.mediaAbort.signal });
-    listen(this.media, 'playing', () => { this.el('.sp-poster').hidden = true; this.root.classList.remove('sp-before-play'); });
+    listen(this.media, 'playing', () => { this.el('.sp-poster').hidden = true; this.root.classList.remove('sp-before-play', 'sp-not-started'); });
     for (const event of ['timeupdate', 'durationchange', 'play', 'pause', 'ended', 'volumechange', 'loadedmetadata']) listen(this.media, event, () => this.render());
     for (const event of ['trackschange', 'audiotrackchange', 'subtitletrackchange', 'loadedmetadata']) listen(this.media, event, () => { this.syncAudio(); this.syncSubtitles(); this.render(); });
     listen(this.media, 'linearmode', () => { this.previewRangeSupported = false; });
@@ -321,6 +336,7 @@ export class SatoruPlayer {
   async load(source: Source): Promise<void> {
     if (this.destroyed) return;
     const generation = ++this.generation;
+    this.root.classList.add('sp-not-started');
     this.automatic?.destroy(); this.automatic = undefined; this.previewReader?.destroy(); this.previewReader = undefined;
     window.clearTimeout(this.touchPreviewTimer); this.highlightedTime = undefined; this.pendingTouchSeek = undefined; this.previewRangeSupported = true; this.previewWindowKey = ''; this.previewAnchor = undefined; this.explicitPreviews = !!source.thumbnails?.length; this.previewMetadataPending = !!source.thumbnailVtt; this.source = undefined; this.el('.sp-filmstrip').dataset.automatic = 'false';
     const poster = this.el<HTMLImageElement>('.sp-poster');
@@ -369,7 +385,14 @@ export class SatoruPlayer {
     }
     this.media.setAttribute('playsinline', '');
     const pendingMedia = this.media;
-    const externalSubtitles = isHls ? [] : await Promise.all((source.subtitles || []).map(async subtitle => {
+    // Movi selects external subtitles by language, so remove duplicate languages
+    // before registering tracks to ensure it opens the chosen full-dialogue URL.
+    const externalByLanguage = new Map<string, Subtitle>();
+    for (const subtitle of source.subtitles || []) {
+      const key = trackLanguage(subtitle), previous = externalByLanguage.get(key);
+      if (!previous || (limitedSubtitle(previous) && !limitedSubtitle(subtitle))) externalByLanguage.set(key, subtitle);
+    }
+    const externalSubtitles = isHls ? [] : await Promise.all([...externalByLanguage.values()].map(async subtitle => {
       if (!/\.vtt(?:[?#]|$)/i.test(subtitle.src)) return subtitle;
       try { const response = await fetch(new URL(subtitle.src, location.href), { signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(10000)]) });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -574,7 +597,7 @@ export class SatoruPlayer {
     if (this.media.tagName === 'MOVI-PLAYER') this.nativeAudio = (this.media as MoviElement).audioTracks as unknown as NativeAudioTracks;
     const tracks = this.hls ? this.hls.audioTracks : this.nativeAudio ? Array.from({ length: this.nativeAudio.length }, (_, i) => this.nativeAudio![i]) : [];
     this.el('.sp-audio-wrap').hidden = tracks.length < 1;
-    const choices = tracks.map((track, i) => ({ value: i, label: [languageName('language' in track ? track.language : 'lang' in track ? track.lang : ''), ('name' in track ? track.name : track.label)].filter(Boolean).join(' · ') || `Audio ${i + 1}` }));
+    const choices = tracks.map((track, i) => ({ value: i, label: trackLanguage(track) }));
     this.syncLanguageButton();
     this.select('.sp-audio', choices, this.hls?.audioTrack ?? (this.nativeAudio ? Array.from({ length: this.nativeAudio.length }, (_, i) => this.nativeAudio![i]).findIndex(t => t.enabled) : 0));
   }
@@ -584,12 +607,21 @@ export class SatoruPlayer {
     const external = movi?.getSubtitleLangs() || [];
     const tracks = this.hls ? this.hls.subtitleTracks : movi ? [...embedded, ...external.map(t => ({ label: t.label, language: t.lang }))] : Array.from(this.video.textTracks || []);
     this.el('.sp-subtitle-wrap').hidden = tracks.length === 0;
-    const choices = tracks.map((track, i) => ({ value: i, label: [languageName('language' in track ? track.language : 'lang' in track ? track.lang : ''), ('name' in track ? track.name : track.label)].filter(Boolean).join(' · ') || `Subtítulos ${i + 1}` }));
-    choices.forEach((choice, i) => { if (choices.some((other, j) => j !== i && other.label === choice.label)) choice.label += ` · Pista ${i + 1}`; });
+    const choices = tracks.map((track, i) => ({ value: i, label: trackLanguage(track) }));
+    // One subtitle per language; prefer full dialogue over forced/sign-only tracks.
+    const preferred = new Map<string, { value: number; label: string; score: number }>();
+    choices.forEach(choice => {
+      const track = tracks[choice.value] as { forced?: boolean; name?: string; label?: string; kind?: string };
+      const limited = limitedSubtitle(track);
+      const score = limited ? 0 : 1;
+      if (!preferred.has(choice.label) || score > preferred.get(choice.label)!.score) preferred.set(choice.label, { ...choice, score });
+    });
     const activeExternal = external.findIndex(t => t.active);
     const selected = this.hls ? this.hls.subtitleTrack : movi ? activeExternal >= 0 ? embedded.length + activeExternal : embedded.findIndex(t => t.id === movi.player?.trackManager.getActiveSubtitleTrack()?.id) : Array.from(this.video.textTracks || []).findIndex(t => t.mode === 'showing');
     this.syncLanguageButton();
-    this.select('.sp-subtitles', [{ value: -1, label: 'Desactivados' }, ...choices], selected);
+    const visible = [...preferred.values()];
+    const selectedLanguage = choices.find(choice => choice.value === selected)?.label;
+    this.select('.sp-subtitles', [{ value: -1, label: 'Desactivados' }, ...visible], visible.find(choice => choice.label === selectedLanguage)?.value ?? -1);
   }
   private syncLanguageButton() {
     this.options.onTracks?.({ audio: this.hls?.audioTracks.length ?? this.nativeAudio?.length ?? 0, subtitles: this.hls?.subtitleTracks.length ?? (this.media.tagName === 'MOVI-PLAYER' ? ((this.media as MoviElement).player?.getSubtitleTracks().length ?? 0) + (this.media as MoviElement).getSubtitleLangs().length : this.video.textTracks?.length ?? 0) });
@@ -604,7 +636,7 @@ export class SatoruPlayer {
     for (const thumbnail of this.thumbnails) {
       const button = document.createElement('button'); button.className = 'sp-scene'; button.type = 'button'; button.dataset.time = String(thumbnail.time);
       button.setAttribute('aria-label', `Seek to ${time(thumbnail.time)}`);
-      const img = document.createElement('img'); if (thumbnail.src) img.src = thumbnail.src; else { img.hidden = true; button.classList.add('sp-scene-pending'); } img.alt = ''; img.loading = 'lazy';
+      const img = document.createElement('img'); if (thumbnail.src) img.src = thumbnail.src; else { img.hidden = true; button.classList.add('sp-scene-pending'); } img.alt = ''; img.loading = 'eager';
       if (thumbnail.xywh) {
         const [x, y, width, height] = thumbnail.xywh;
         const crop = document.createElement('span'); crop.className = 'sp-sprite'; crop.style.aspectRatio = `${width}/${height}`;

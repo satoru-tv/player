@@ -28,3 +28,13 @@
 .satoru-player .sp-seek{position:relative;cursor:default;pointer-events:auto;outline:none;border:0;box-shadow:none}
 .satoru-player .sp-seek:after{content:'';position:absolute;left:var(--sp-progress);top:50%;width:18px;height:18px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);pointer-events:none}
 .satoru-player.sp-compact .sp-seek:after{width:12px;height:12px}
+
+/* Preload previews silently until actual playback begins. */
+.satoru-player.sp-not-started .sp-filmstrip{display:none}
+.satoru-player .sp-tools .sp-circle,.satoru-player .sp-back{width:42px;height:42px;min-width:42px}
+.satoru-player .sp-tools .sp-circle svg,.satoru-player .sp-back svg,.satoru-player .sp-fullscreen svg{width:20px;height:20px}
+.satoru-player.sp-compact .sp-tools .sp-circle,.satoru-player.sp-compact .sp-back{width:30px;height:30px;min-width:30px}
+.satoru-player.sp-compact .sp-tools .sp-circle svg,.satoru-player.sp-compact .sp-back svg,.satoru-player.sp-compact .sp-fullscreen svg{width:16px;height:16px}
+
+.satoru-player.sp-tv:not(.sp-compact) .sp-top .sp-circle{width:42px;height:42px;min-width:42px}
+.satoru-player.sp-tv:not(.sp-compact) .sp-top .sp-circle svg{width:20px;height:20px}

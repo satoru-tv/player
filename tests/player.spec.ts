@@ -2,7 +2,15 @@ import { test, expect, type Page } from '@playwright/test';
 
 const clips = [1, 2, 3].map(i => ({ src: `/media/clip-${i}.mkv`, type: 'mkv', title: `Clip ${i}`, ...(i === 2 ? { thumbnailVtt: '/previews/episode.vtt' } : {}) }));
 const fixture = { autoThumbnails: false, kind: 'series', tv: true, source: clips[1], servers: [{ label: 'Principal · demo local', source: clips[1] }], series: { episodes: clips, index: 1 } };
-async function open(page: Page) { await page.route('**/config/player.json', route => route.fulfill({ json: fixture })); await page.goto('/'); }
+async function open(page: Page, started = false) {
+  await page.route('**/config/player.json', route => route.fulfill({ json: fixture })); await page.goto('/');
+  if (started) {
+    await expect(page.locator('movi-player')).toHaveAttribute('src', /clip-2\.mkv$/, { timeout: 30000 });
+    await page.locator('.sp-play').click();
+    await expect(page.locator('.satoru-player')).not.toHaveClass(/sp-not-started/);
+    await page.locator('movi-player').evaluate((v: any) => { v.pause(); v.currentTime = 0; });
+  }
+}
 
 async function apply(page: Page, config: unknown) {
   await page.locator('#config-json').fill(JSON.stringify({ autoThumbnails: false, ...(config as object) }));
@@ -14,10 +22,10 @@ test('Movi discovers embedded MKV tracks, switches them, and plays subtitles', a
   const media = page.locator('movi-player');
   await expect(page.locator('#track-info')).toHaveText('Detectados: 2 audios · 2 subtítulos', { timeout: 30000 });
   await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
-  const es = page.getByRole('radio', { name: /español.*tono de prueba/ });
+  const es = page.locator('.sp-audio-list').getByRole('radio', { name: 'Español', exact: true });
   await es.click();
   await expect.poll(() => media.evaluate((v: any) => v.audioTracks.find((t: any) => t.enabled)?.language)).toBe('spa');
-  const spanishSub = page.locator('.sp-subtitles-list').getByRole('radio', { name: 'español', exact: true });
+  const spanishSub = page.locator('.sp-subtitles-list').getByRole('radio', { name: 'Español', exact: true });
   await spanishSub.click();
   await expect.poll(() => media.evaluate((v: any) => v.player.trackManager.getActiveSubtitleTrack()?.language)).toBe('spa');
   await page.keyboard.press('Escape');
@@ -37,7 +45,7 @@ test('episode buttons load real neighboring sources and respect playlist boundar
 });
 
 test('WebVTT storyboard resolves relative images and supports seek and sprites', async ({ page }) => {
-  await open(page);
+  await open(page, true);
   await expect(page.locator('.sp-scene')).toHaveCount(8, { timeout: 30000 });
   await expect(page.locator('.sp-scene img').first()).toHaveAttribute('src', /previews\/episode-01.jpg/);
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState)).toBeGreaterThanOrEqual(2);
@@ -46,6 +54,7 @@ test('WebVTT storyboard resolves relative images and supports seek and sprites',
   await page.route('**/sprite.vtt', route => route.fulfill({ contentType: 'text/vtt', body: 'WEBVTT\n\n00:00:00.000 --> 00:00:05.000\n/previews/episode-01.jpg#xywh=10,10,100,50\n' }));
   await apply(page, { source: { src: '/media/clip-1.mkv', thumbnailVtt: '/sprite.vtt' }, tv: true });
   await expect(page.locator('.sp-scene')).toHaveCount(1);
+  await page.locator('.sp-play').click();
   await expect(page.locator('.sp-sprite')).toBeVisible();
   await expect.poll(() => page.locator('.sp-sprite img').evaluate((img: HTMLImageElement) => img.style.left)).toBe('-10%');
 });
@@ -105,7 +114,7 @@ test('one-track files hide selectors and JSON can add an external subtitle', asy
   await expect(page.getByRole('button', { name: 'Quality', exact: true })).toBeHidden();
   await apply(page, { source: { src: '/media/single.mp4', subtitles: [{ src: '/media/es.vtt', label: 'Español externo', language: 'es' }] }, tv: true });
   await page.getByRole('button', { name: 'Language and subtitles', exact: true }).click();
-  await page.locator('.sp-subtitles-list').getByRole('radio', { name: /Español externo/ }).click();
+  await page.locator('.sp-subtitles-list').getByRole('radio', { name: 'Español', exact: true }).click();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect(page.locator('movi-player').locator('.movi-subtitle-overlay')).toContainText(/Español|Puedes|Vista/, { timeout: 10000 });
@@ -164,8 +173,8 @@ test('public page has one JSON and Blade Runner, without example selectors', asy
 });
 
 
-async function ready(page: Page) {
-  await open(page);
+async function ready(page: Page, started = false) {
+  await open(page, started);
   await expect(page.locator('.sp-spinner')).toBeHidden({ timeout: 30000 });
   await expect(page.locator('#track-info')).toHaveText('Detectados: 2 audios · 2 subtítulos');
 }
@@ -262,7 +271,7 @@ test('automatic frames are decoded without VTT and never move main playback', as
   await apply(page, { autoThumbnails: true, source: { src: '/media/clip-1.mkv' }, tv: true });
   await page.locator('.satoru-player').scrollIntoViewIfNeeded();
   await expect(page.locator('.sp-scene')).toHaveCount(8, { timeout: 30000 });
-  await expect(page.locator('.sp-filmstrip img[src^="blob:"]').first()).toBeVisible({ timeout: 60000 });
+  await expect(page.locator('.sp-filmstrip img[src^="blob:"]').first()).toHaveAttribute('src', /^blob:/, { timeout: 60000 });
   await expect.poll(() => page.locator('.sp-filmstrip img[src^="blob:"]').first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
   expect(await page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBe(0);
   expect(await page.locator('movi-player').evaluate((v: any) => v.paused)).toBe(true);
@@ -288,7 +297,7 @@ test('HLS without an image track generates frames using an isolated reader', asy
   await open(page);
   await apply(page, { autoThumbnails: true, source: { src: '/media/hls/stream.m3u8', type: 'hls' } });
   await page.locator('.satoru-player').scrollIntoViewIfNeeded();
-  await expect(page.locator('.sp-filmstrip img[src^="blob:"]').first()).toBeVisible({ timeout: 45000 });
+  await expect(page.locator('.sp-filmstrip img[src^="blob:"]').first()).toHaveAttribute('src', /^blob:/, { timeout: 45000 });
   await expect.poll(() => page.locator('.sp-filmstrip img[src^="blob:"]').first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
   expect(await page.locator('.satoru-player>video').evaluate((v: HTMLVideoElement) => v.currentTime)).toBe(0);
   expect(await page.locator('.satoru-player>video').evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
@@ -336,7 +345,7 @@ test('preview scheduler queues only visible times and revokes evicted blobs', as
 });
 
 test('desktop hover highlights the pointed frame with a time badge and arrow without seeking', async ({ page }) => {
-  await ready(page);
+  await ready(page, true);
   const frame = page.getByRole('button', { name: 'Seek to 0:07', exact: true });
   await frame.hover();
   await expect(frame).toHaveClass(/sp-scene-preview/);
@@ -350,7 +359,7 @@ test('desktop hover highlights the pointed frame with a time badge and arrow wit
 });
 
 test('TV arrows preview a focused frame and OK commits the seek', async ({ page }) => {
-  await ready(page);
+  await ready(page, true);
   await page.locator('.sp-scene').first().focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('.sp-scene').nth(1)).toBeFocused();
@@ -361,7 +370,7 @@ test('TV arrows preview a focused frame and OK commits the seek', async ({ page 
 });
 
 test('progress only previews on mouse hover and remote navigation skips it', async ({ page }) => {
-  await open(page);
+  await open(page, true);
   await expect(page.locator('.sp-scene')).toHaveCount(8);
   const bar = page.getByRole('progressbar', { name: 'Playback progress' });
   await bar.hover();
@@ -415,4 +424,42 @@ test('logo and backdrop remain before first playback, metadata badges match, and
   await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.currentTime)).toBeGreaterThan(5);
   await page.locator('.sp-play').click();
   await expect(page.locator('.sp-poster')).toBeHidden();
+});
+
+
+test('previews preload behind the poster, appear after playback, and language labels are clean', async ({ page }) => {
+  await open(page);
+  await apply(page, { poster: '/branding/blade-runner-backdrop.jpg', servers: [{ label: 'Principal', src: '/media/clip-2.mkv', type: 'mkv', thumbnailVtt: '/previews/episode.vtt' }] });
+  await expect(page.locator('.sp-scene')).toHaveCount(8);
+  await expect(page.locator('.sp-filmstrip')).toBeHidden();
+  await page.locator('.sp-language').click();
+  await expect(page.locator('.sp-audio-list').getByRole('radio', { name: 'Español', exact: true })).toBeVisible();
+  await expect(page.locator('.sp-audio-list').getByRole('radio', { name: 'Inglés', exact: true })).toBeVisible();
+  await expect(page.locator('.sp-subtitles-list').getByRole('radio', { name: 'Español', exact: true })).toHaveCount(1);
+  await expect(page.locator('.sp-audio-list')).not.toContainText(/Track|Pista|tono de prueba/);
+  await page.keyboard.press('Escape');
+  await page.locator('.sp-play').click();
+  await expect(page.locator('.sp-filmstrip')).toBeVisible();
+  await page.locator('.sp-play').click();
+  await expect(page.locator('.sp-filmstrip')).toBeVisible();
+  await expect(page.locator('.sp-tools svg').first()).toHaveCSS('width', '20px');
+  await expect(page.locator('.sp-fullscreen svg')).toHaveCSS('width', '20px');
+});
+
+
+test('subtitle language deduplication selects full dialogue instead of a forced variant', async ({ page }) => {
+  await open(page);
+  await apply(page, { servers: [{ label: 'Principal', src: '/media/single.mp4', subtitles: [
+    { src: '/media/es.vtt', language: 'es', label: 'Español forced mínimos' },
+    { src: '/media/es.vtt', language: 'es', label: 'Español Español completo' },
+    { src: '/media/es.vtt', language: 'en', label: 'English English' }
+  ] }] });
+  await expect(page.locator('#track-info')).toHaveText('Detectados: 1 audios · 2 subtítulos');
+  await page.locator('.sp-language').click();
+  const spanish = page.locator('.sp-subtitles-list').getByRole('radio', { name: 'Español', exact: true });
+  await expect(spanish).toHaveCount(1);
+  await expect(spanish).toHaveAttribute('data-value', '0');
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.getSubtitleLangs()[0].label)).toBe('Español Español completo');
+  await spanish.click();
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.getSubtitleLangs().findIndex((t: any) => t.active))).toBe(0);
 });
