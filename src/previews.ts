@@ -140,10 +140,10 @@ export class AutomaticPreviews {
   }) {
     void options.discover(this.abort.signal).then(frames => { if (!this.destroyed) this.metadata = frames; }).catch(() => {}).finally(() => { this.discoveryDone = true; this.pump(); });
   }
-  window(anchor: number, duration: number, count: number) {
+  window(anchor: number, duration: number, count: number, anchorSlot = Math.floor(count / 2)) {
     if (!Number.isFinite(duration) || duration <= 0 || this.destroyed) return;
-    const step = Math.max(1, Math.min(15, duration / count));
-    const start = Math.max(0, Math.min(Math.floor(anchor / step) - Math.floor(count / 2), Math.max(0, Math.ceil(duration / step) - count)));
+    const step = Math.max(.001, Math.min(15, duration / count));
+    const start = Math.max(0, Math.min(Math.floor(anchor / step) - Math.max(0, Math.min(count - 1, anchorSlot)), Math.max(0, Math.ceil(duration / step) - count)));
     this.desired = Array.from({ length: count }, (_, i) => Math.round(Math.min(duration - .1, (start + i) * step) * 1000) / 1000).filter((time, i, values) => time >= 0 && values.indexOf(time) === i);
     this.publish(); this.pump();
   }

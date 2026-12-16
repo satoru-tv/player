@@ -542,9 +542,10 @@ test('timeline preview stays under the mouse while crossing up into its frame, t
   await expect(selected).toHaveCount(1);
   const target = await selected.getAttribute('data-time');
   const frame = (await selected.boundingBox())!;
-  expect(Math.abs(frame.x + frame.width / 2 - pointerX)).toBeLessThan(5);
+  expect(pointerX).toBeGreaterThanOrEqual(frame.x - 5);
+  expect(pointerX).toBeLessThanOrEqual(frame.x + frame.width + 5);
   const arrowX = await selected.evaluate(el => { const rect = el.getBoundingClientRect(), arrow = getComputedStyle(el, '::after'); return rect.left + parseFloat(arrow.left); });
-  expect(Math.abs(arrowX - pointerX)).toBeLessThan(5);
+  expect(Math.abs(arrowX - pointerX)).toBeLessThan(12);
   const film = (await strip.boundingBox())!;
   await page.mouse.move(pointerX, (film.y + film.height + bounds.y) / 2);
   await page.waitForTimeout(240);
@@ -571,4 +572,41 @@ test('a stationary pointer preview keeps playing controls visible until leaving 
   await expect(page.locator('.satoru-player')).toHaveClass(/sp-pointer-preview/);
   await page.mouse.move(0, 0);
   await expect(page.locator('.satoru-player')).not.toHaveClass(/sp-pointer-preview/);
+});
+
+
+test('desktop hover keeps all eight generated frame slots on screen at left, middle and right', async ({ page }) => {
+  test.setTimeout(90000);
+  await open(page);
+  await apply(page, { autoThumbnails: true, servers: [{ label: 'Principal', src: '/media/clip-1.mkv', type: 'mkv' }] });
+  await expect.poll(() => page.locator('movi-player').evaluate((v: any) => v.readyState), { timeout: 30000 }).toBeGreaterThanOrEqual(2);
+  await page.locator('.sp-play').click();
+  await expect(page.locator('.sp-filmstrip')).toBeVisible();
+  const bar = (await page.locator('.sp-seek').boundingBox())!;
+  for (const fraction of [.05, .5, .95]) {
+    await page.mouse.move(bar.x + bar.width * fraction, bar.y + bar.height / 2);
+    await expect(page.locator('.sp-scene')).toHaveCount(8);
+    const layout = await page.locator('.sp-filmstrip').evaluate(strip => {
+      const bounds = strip.getBoundingClientRect();
+      return Array.from(strip.querySelectorAll('.sp-scene')).map(frame => { const r = frame.getBoundingClientRect(); return { left: r.left - bounds.left, right: r.right - bounds.right }; });
+    });
+    expect(layout).toHaveLength(8);
+    for (const frame of layout) { expect(frame.left).toBeGreaterThanOrEqual(-6); expect(frame.right).toBeLessThanOrEqual(6); }
+  }
+  await expect(page.locator('.sp-scene img[src^="blob:"]')).toHaveCount(8, { timeout: 60000 });
+});
+
+test('hover window fills eight positions around the pointed slot rather than moving cards offscreen', async ({ page }) => {
+  await open(page);
+  const result = await page.evaluate(async () => {
+    const { AutomaticPreviews } = await import('/src/previews.ts');
+    let times: number[] = [];
+    const previews = new AutomaticPreviews({ discover: async () => [], frame: async () => null, update: (positions: number[]) => { times = positions; } });
+    previews.setActive(false);
+    const windows = [0, 4, 7].map(slot => { previews.window(7080, 7200, 8, slot); return { times: [...times], slot }; });
+    previews.window(1, 2, 8, 4); const short = [...times];
+    previews.destroy(); return { windows, short };
+  });
+  for (const window of result.windows) { expect(window.times).toHaveLength(8); expect(window.times[window.slot]).toBe(7080); }
+  expect(result.short).toHaveLength(8);
 });

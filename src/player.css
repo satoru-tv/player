@@ -42,5 +42,4 @@
 /* Keep the pointed frame over the timeline cursor; freeze that layout while
    crossing the gap into the filmstrip. Playback's progress thumb stays put. */
 .satoru-player.sp-pointer-preview .sp-filmstrip{overflow-x:clip;overflow-y:visible}
-.satoru-player.sp-pointer-preview .sp-scene{translate:var(--sp-preview-shift,0px) 0}
 .satoru-player.sp-pointer-preview .sp-scene.sp-scene-preview:after{left:var(--sp-preview-arrow,50%);transform:translateX(-50%)}

@@ -367,7 +367,7 @@ export class SatoruPlayer {
     const generation = ++this.generation;
     this.root.classList.add('sp-not-started');
     this.automatic?.destroy(); this.automatic = undefined; this.previewReader?.destroy(); this.previewReader = undefined; this.filePreviewReader?.destroy(); this.filePreviewReader = undefined;
-    window.clearTimeout(this.previewExitTimer); this.previewPointerX = undefined; this.previewOnBar = false; this.root.classList.remove('sp-pointer-preview'); this.el('.sp-filmstrip').style.removeProperty('--sp-preview-shift');
+    window.clearTimeout(this.previewExitTimer); this.previewPointerX = undefined; this.previewOnBar = false; this.root.classList.remove('sp-pointer-preview');
     window.clearTimeout(this.touchPreviewTimer); this.highlightedTime = undefined; this.pendingTouchSeek = undefined; this.previewRangeSupported = true; this.previewWindowKey = ''; this.previewAnchor = undefined; this.explicitPreviews = !!source.thumbnails?.length; this.previewMetadataPending = !!source.thumbnailVtt; this.source = undefined; this.el('.sp-filmstrip').dataset.automatic = 'false';
     const poster = this.el<HTMLImageElement>('.sp-poster');
     poster.hidden = !source.poster; poster.onerror = () => { poster.hidden = true; this.root.classList.remove('sp-before-play'); };
@@ -533,7 +533,12 @@ export class SatoruPlayer {
     }
     const active = !this.controlsHidden && this.visibleInViewport && !document.hidden && !this.root.classList.contains('sp-loading');
     this.automatic.setActive(active);
-    if (active) this.automatic.window(Number.isFinite(anchor) ? anchor : 0, duration, this.root.classList.contains('sp-compact') ? 4 : 8);
+    if (active) {
+      const count = this.root.classList.contains('sp-compact') ? 4 : 8;
+      const bounds = this.el('.sp-filmstrip').getBoundingClientRect();
+      const slot = this.previewPointerX !== undefined && bounds.width ? Math.max(0, Math.min(count - 1, Math.floor((this.previewPointerX - bounds.left) / bounds.width * count))) : Math.floor(count / 2);
+      this.automatic.window(Number.isFinite(anchor) ? anchor : 0, duration, count, slot);
+    }
   }
   setTVMode(enabled: boolean) { this.root.classList.toggle('sp-tv', enabled); }
   private hasOpenPanel() { return ['server', 'settings', 'language', 'quality', 'aspect'].some(name => !this.el(`.sp-${name}-panel`).hidden); }
@@ -707,24 +712,31 @@ export class SatoruPlayer {
     if (this.previewPointerX === undefined) return;
     this.previewPointerX = undefined; this.previewOnBar = false; this.previewAnchor = undefined; this.highlightedTime = undefined;
     this.root.classList.remove('sp-pointer-preview');
-    const strip = this.el('.sp-filmstrip'); strip.style.removeProperty('--sp-preview-shift');
+    const strip = this.el('.sp-filmstrip');
     strip.querySelectorAll<HTMLElement>('.sp-scene').forEach(frame => frame.style.removeProperty('--sp-preview-arrow'));
     this.syncPreviewHighlight(); this.refreshAutomatic(); this.scheduleHide();
   }
+  private alignFilmstrip() {
+    const strip = this.el('.sp-filmstrip'), bar = this.el('.sp-seek');
+    const bounds = strip.getBoundingClientRect(), timeline = bar.getBoundingClientRect();
+    if (!bounds.width || !timeline.width) return;
+    const style = getComputedStyle(strip);
+    if (Math.abs(bounds.left - timeline.left) > .5 || Math.abs(bounds.right - timeline.right) > .5) {
+      strip.style.marginLeft = `${parseFloat(style.marginLeft) + timeline.left - bounds.left}px`;
+      strip.style.marginRight = `${parseFloat(style.marginRight) + bounds.right - timeline.right}px`;
+    }
+  }
   private syncPreviewHighlight() {
+    this.alignFilmstrip();
     const frames = Array.from(this.el('.sp-filmstrip').querySelectorAll<HTMLElement>('.sp-scene'));
-    const index = this.highlightedTime !== undefined && Number.isFinite(this.highlightedTime) && this.thumbnails.length ? this.thumbnails.reduce((best, item, i) => Math.abs(item.time - this.highlightedTime!) < Math.abs(this.thumbnails[best].time - this.highlightedTime!) ? i : best, 0) : -1;
+    const index = this.highlightedTime !== undefined && Number.isFinite(this.highlightedTime) && this.thumbnails.length ? this.thumbnails.reduce((last, item, i) => item.time <= this.highlightedTime! ? i : last, 0) : -1;
     this.el('.sp-filmstrip').classList.toggle('sp-previewing', index >= 0);
     frames.forEach((frame, i) => frame.classList.toggle('sp-scene-preview', i === index));
     if (index >= 0 && this.previewPointerX !== undefined && this.previewOnBar) {
       const strip = this.el('.sp-filmstrip'), frame = frames[index] as HTMLElement;
       this.root.classList.add('sp-pointer-preview');
-      strip.style.setProperty('--sp-preview-shift', '0px');
-      const bounds = strip.getBoundingClientRect(), rect = frame.getBoundingClientRect();
-      const center = Math.max(bounds.left + rect.width / 2 + 3, Math.min(bounds.right - rect.width / 2 - 3, this.previewPointerX));
-      strip.style.setProperty('--sp-preview-shift', `${center - (rect.left + rect.width / 2)}px`);
-      const shifted = frame.getBoundingClientRect();
-      frame.style.setProperty('--sp-preview-arrow', `${Math.max(9, Math.min(shifted.width - 9, this.previewPointerX - shifted.left))}px`);
+      const rect = frame.getBoundingClientRect();
+      frame.style.setProperty('--sp-preview-arrow', `${Math.max(9, Math.min(rect.width - 9, this.previewPointerX - rect.left))}px`);
     }
 
   }
@@ -740,6 +752,7 @@ export class SatoruPlayer {
     }
     this.el('.sp-current').textContent = time(this.pendingTouchSeek ?? v.currentTime);
     this.el('.sp-duration').textContent = time(v.duration || 0);
+    this.alignFilmstrip();
     const seek = this.el('.sp-seek');
     const progress = Number.isFinite(v.duration) && v.duration > 0 ? Math.max(0, Math.min(100, v.currentTime / v.duration * 100)) : 0;
     seek.setAttribute('aria-valuenow', String(Math.round(progress)));
